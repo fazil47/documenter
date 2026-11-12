@@ -5,15 +5,10 @@
 // it, and a page only warns of an outside change when the disk holds something
 // it has not loaded. Once things settle, a page without unsaved edits shows
 // what is on disk.
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
+import { modelRuns } from "../model_runs.mjs";
 import { NoteSync } from "./noteSync.js";
 
 const PAGES = 2;
@@ -183,31 +178,13 @@ describe("NoteSync", () => {
   });
 });
 
-// Random runs of the model, drawn with `seed`, as ITF traces; none without
-// Quint, and a model Quint cannot run fails.
-function modelRuns(count, steps, seed) {
-  const web = fileURLToPath(new URL("..", import.meta.url));
-  if (!existsSync(join(web, "node_modules/.bin/quint"))) return [];
-  const output = mkdtempSync(join(tmpdir(), "note-saving-"));
-  try {
-    execFileSync("npx", [
-      "--no-install", "quint", "run", "--mbt", `--max-steps=${steps}`, `--n-traces=${count}`,
-      `--max-samples=${count}`, `--seed=${seed}`, `--out-itf=${join(output, "run_{seq}.itf.json")}`,
-      "../src/server/quint/note_saving.qnt",
-    ], { cwd: web, stdio: "pipe" });
-    return readdirSync(output).map((file) => JSON.parse(readFileSync(join(output, file), "utf8")));
-  } finally {
-    rmSync(output, { recursive: true, force: true });
-  }
-}
-
 // A note's text in the model: the set of edits in it, as the Rust replay writes it.
 const noteText = (set) => `# Note\n${set["#set"].map((edit) => Number(edit["#bigint"])).sort((a, b) => a - b).map((edit) => `edit ${edit}\n`).join("")}`;
 
 describe("NoteSync against its state model", () => {
   // Different runs each time; a failure names the seed to draw them again.
   const seed = Math.floor(Math.random() * 2 ** 31);
-  const runs = modelRuns(200, 20, seed);
+  const runs = modelRuns("../src/server/quint/note_saving.qnt", 200, 20, seed);
 
   // The model's runs replayed against the page: the test plays the user and a
   // server whose replies arrive exactly when the run's do, and after every step

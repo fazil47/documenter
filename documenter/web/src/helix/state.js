@@ -54,7 +54,11 @@ export class Engine {
     this.pageLines = snapshot.pageLines ?? this.pageLines;
     this.visibleLines = snapshot.visibleLines;
     this.syntax = snapshot.syntax;
-    if (this.recording && !replaying) this.recording.keys.push(key);
+    if (this.recording) {
+      // Where this command's keys begin, for `Q` to stop before them.
+      if (this.pending.raw.length === 0) this.recording.commandStart = this.recording.keys.length;
+      if (!replaying) this.recording.keys.push(key);
+    }
     const text = new Text(snapshot.text);
     const selection = this.readSelection(text, snapshot.selections ?? []);
     if (this.labels) return this.labelKey(key, text, selection);

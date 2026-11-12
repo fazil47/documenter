@@ -187,7 +187,18 @@ impl Program {
 /// language asks for it.
 pub(super) struct LanguageServers {
     root: PathBuf,
-    clients: HashMap<Program, Mutex<Option<Arc<Client>>>>,
+    clients: HashMap<Program, Mutex<Slot>>,
+}
+
+/// A language's server: not started (where a server that is not installed also
+/// leaves it, since trying again is cheap and finds it once installed: at most
+/// a stub such as rustup's proxy runs and exits), started (alive or exited), or
+/// failed while starting. Only a goto restarts an
+/// exited or failed one; `quint/starting.qnt` models why.
+enum Slot {
+    NotStarted,
+    Started(Arc<Client>),
+    Failed(String),
 }
 
 impl LanguageServers {
@@ -198,7 +209,7 @@ impl LanguageServers {
             root: root.canonicalize().unwrap_or(root),
             clients: Program::ALL
                 .into_iter()
-                .map(|program| (program, Mutex::new(None)))
+                .map(|program| (program, Mutex::new(Slot::NotStarted)))
                 .collect(),
         }
     }
@@ -228,27 +239,29 @@ impl LanguageServers {
         Ok(locations)
     }
 
-    /// Starts the language server for `path` if it is not running, as an
+    /// Starts the language server for `path` if it was never started, as an
     /// editor does when a file opens, and reports whether it is still loading.
     /// None if no server handles such files.
     ///
-    /// A server that exited is not restarted here; like Helix, it waits for the
-    /// next goto command, so a crashing server is not respawned on every poll.
+    /// A server that exited or failed to start is not restarted here; like
+    /// Helix, it waits for the next goto command, so a crashing server is not
+    /// respawned by every poll, from however many pages.
     pub(super) async fn status(&self, path: &Path) -> Option<ServerStatus> {
         let (program, _) = Program::for_file(path)?;
-        let running = self.clients[&program].lock().await.clone();
-        let state = match running {
-            Some(client) if !client.alive.load(Ordering::SeqCst) => ServerState::Failed {
+        let mut slot = self.clients[&program].lock().await;
+        if matches!(*slot, Slot::NotStarted) {
+            // Starting either works or fails; it never reports indexing.
+            let _ = self.start(program, &mut slot).await;
+        }
+        let state = match &*slot {
+            // Still not started: not installed.
+            Slot::NotStarted => ServerState::Missing,
+            Slot::Started(client) if !client.alive.load(Ordering::SeqCst) => ServerState::Failed {
                 message: format!("{} exited; a goto command restarts it", program.name()),
             },
-            Some(client) => client.status(),
-            None => match self.client(program).await {
-                Ok(client) => client.status(),
-                // Starting either works or fails; it never reports indexing.
-                Err(NavigationError::Unavailable(_)) => ServerState::Missing,
-                Err(error) => ServerState::Failed {
-                    message: error.to_string(),
-                },
+            Slot::Started(client) => client.status(),
+            Slot::Failed(message) => ServerState::Failed {
+                message: format!("{message}; a goto command retries"),
             },
         };
         Some(ServerStatus {
@@ -259,15 +272,26 @@ impl LanguageServers {
 
     async fn client(&self, program: Program) -> Result<Arc<Client>, NavigationError> {
         let mut slot = self.clients[&program].lock().await;
-        if let Some(client) = slot
-            .as_ref()
-            .filter(|client| client.alive.load(Ordering::SeqCst))
+        if let Slot::Started(client) = &*slot
+            && client.alive.load(Ordering::SeqCst)
         {
             return Ok(client.clone());
         }
-        let client = Client::start(program, &self.root).await?;
-        *slot = Some(client.clone());
-        Ok(client)
+        self.start(program, &mut slot).await
+    }
+
+    async fn start(
+        &self,
+        program: Program,
+        slot: &mut Slot,
+    ) -> Result<Arc<Client>, NavigationError> {
+        let started = Client::start(program, &self.root).await;
+        *slot = match &started {
+            Ok(client) => Slot::Started(client.clone()),
+            Err(NavigationError::Unavailable(_)) => Slot::NotStarted,
+            Err(error) => Slot::Failed(error.to_string()),
+        };
+        started
     }
 }
 

@@ -132,13 +132,14 @@ Clicking a module in the graph focuses it: the camera moves to the module and
 everything it depends on, the rest fades, and a card shows the start of its
 documentation and an **Inspect** button that opens its page. Nodes stay where
 they are. Escape, clicking the background, **Fit**, or the browser's back button
-return to the full graph. The **Behaviour** view maps what the modules do
-instead of what they use: each crate or package box holds its state machines,
-its computations (Lean oracles) and the modules that take part in protocols,
-with the rest faded; each protocol sits above its participants, linked to each
-by its role, and what is outside the workspace (the user, a file, another
-process) is in a boundary box. Focusing an element keeps what it is connected
-to.
+return to the full graph. The **Behaviour** view maps what works together: state
+machines, protocols, computations (Lean oracles), the modules a protocol names,
+and what is outside the workspace (the user, a file, another process), and
+nothing else. Each protocol links to its participants, labelled by role. The
+other lines are worked out from the module graph: one element uses another when
+its module reaches the other's through modules with no element of their own. The
+map is laid out by these links, top down, and what nothing links yet sits apart
+in a box of its own. Focusing an element keeps what it is connected to.
 
 Projects can contract structural modules into their parents in the graph by
 matching exact final module names:
@@ -187,7 +188,8 @@ TypeScript 7's built-in server (`tsc --lsp`) in JavaScript and TypeScript
 files, when they are on `PATH` (`rustup component add rust-analyzer`,
 `npm install --global typescript@7`). Like Helix, documenter starts a file's
 server when its source page opens in Helix mode, and the status line shows its
-progress while it indexes:
+progress while it indexes. A server that crashes or fails to start waits for
+the next goto key to start again:
 - `gd` goes to the definition, `gD` to the declaration, `gy` to the type
   definition, and `gi` to the implementation.
 - `gr` lists references.
@@ -248,12 +250,13 @@ A state model is a state machine whose invariants `npm run models` checks on
 random runs; it names an invariant `invariant`. Tests also replay random runs of
 a model against the code it describes (`quint run --mbt` writes them as JSON
 traces), checking after every step that the code is in the state the run is in:
-the watcher's debounce, the server's saves and reloads, and the note page's
-`NoteSync`. Saving notes is also simulated deterministically, checking the same
-invariants on real code: `cargo test` runs note pages and an outside editor
-against the real server on a simulated disk, one seed deciding every delay and
-failure (`SIMULATION_SEEDS=2000` runs more), and `npm test` runs the page's
-`NoteSync` with fast-check's scheduler deciding the order of every request and
+the watcher's debounce, the server's saves and reloads, the note page's
+`NoteSync`, and Helix's macros. `npm run models` checks the models beside the
+web package's modules too. Saving notes is also simulated deterministically,
+checking the same invariants on real code: `cargo test` runs note pages and an
+outside editor against the real server on a simulated disk, one seed deciding
+every delay and failure (`SIMULATION_SEEDS=2000` runs more), and `npm test` runs
+the page's `NoteSync` with fast-check's scheduler deciding the order of every request and
 reply. An oracle defines in Lean what a module's results mean, with proofs about
 them; `lakefile.toml` at the root builds them, and property tests compare the
 code, Rust and JavaScript, with them. A module's page lists each oracle with the

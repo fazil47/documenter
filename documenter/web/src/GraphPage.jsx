@@ -4,7 +4,7 @@ import elk from "cytoscape-elk";
 
 import { routes } from "./api.js";
 import LanguageIcon from "./LanguageIcon.jsx";
-import { behaviourElements, behaviourPositions, graphElements, shownModule } from "./graph.js";
+import { behaviourElements, graphElements, shownModule } from "./graph.js";
 
 cytoscape.use(elk);
 
@@ -30,11 +30,24 @@ const layoutOptions = {
     : {}),
 };
 
-// The behaviour map has few edges, which a layered layout would stack in one
-// column, so it is laid out as grids (see `behaviourPositions`).
-const layoutFor = (view, elements) => (view === "behaviour"
-  ? { name: "preset", positions: behaviourPositions(elements), fit: false }
-  : layoutOptions);
+// The behaviour map is laid out by its links, top down: protocols above their
+// participants, and what uses something above it. What nothing links is packed
+// into its own box.
+const behaviourLayout = {
+  ...layoutOptions,
+  elk: {
+    ...layoutOptions.elk,
+    "elk.direction": "DOWN",
+    "elk.spacing.nodeNode": "56",
+    "elk.layered.spacing.nodeNodeBetweenLayers": "88",
+    "elk.edgeRouting": "POLYLINE",
+  },
+  nodeLayoutOptions: (node) => (node.isParent()
+    ? { "elk.padding": "[top=60,left=32,bottom=32,right=32]", "elk.hierarchyHandling": "SEPARATE_CHILDREN", "elk.algorithm": "rectpacking" }
+    : {}),
+};
+
+const layoutFor = (view) => (view === "behaviour" ? behaviourLayout : layoutOptions);
 
 // Camera moves, and Reset layout's node moves.
 const animation = { animate: true, animationDuration: 450, animationEasing: "ease-in-out-cubic" };
@@ -152,6 +165,12 @@ function moduleCard(module, oracles) {
   };
 }
 
+// A node's label width, from its longest line in the labels' monospace font.
+// Not Cytoscape's "label" width: that is 0 until the label is measured, and
+// Cytoscape caches a node found that way as taking no space, so layouts would
+// pack it as a dot.
+const labelWidth = (node) => 7.3 * Math.max(...node.data("label").split("\n").map((line) => line.length));
+
 // Cytoscape draws on a canvas, so it takes the stylesheet's theme colors as values.
 function graphStyle() {
   const styles = getComputedStyle(document.documentElement);
@@ -166,7 +185,7 @@ function graphStyle() {
       selector: "node[item]",
       style: {
         shape: "round-rectangle",
-        width: "label",
+        width: labelWidth,
         height: 34,
         padding: "14px",
         label: "data(label)",
@@ -218,8 +237,12 @@ function graphStyle() {
     },
     // The behaviour map's kinds of element (see `behaviourElements`).
     {
+      selector: "node[kind]",
+      style: { "text-wrap": "wrap" },
+    },
+    {
       selector: "node[kind = 'machine']",
-      style: { height: 48, "text-wrap": "wrap", "border-width": 2, "border-color": "#0f766e", shape: "round-rectangle" },
+      style: { height: 48, "border-width": 2, "border-color": "#0f766e", shape: "round-rectangle" },
     },
     {
       selector: "node[kind = 'protocol']",
@@ -227,27 +250,28 @@ function graphStyle() {
     },
     {
       selector: "node[kind = 'computation']",
-      style: { shape: "round-hexagon", padding: "18px", "background-color": "#ede9fe", "border-width": 0, color: "#3b0f8a" },
+      // With room for the slanted sides instead of padding.
+      style: { shape: "round-hexagon", height: 52, padding: 0, width: (node) => labelWidth(node) + 48, "background-color": "#ede9fe", "border-width": 0, color: "#3b0f8a" },
     },
     {
       selector: "node[kind = 'boundary']",
       style: { "border-style": "dashed", "border-color": color("--text-faint") },
     },
     {
-      selector: "node[kind = 'unspecified']",
-      style: { opacity: 0.45 },
+      selector: "edge[?uses]",
+      style: { "curve-style": "bezier", "target-arrow-shape": "triangle", "arrow-scale": 0.8 },
     },
     {
       selector: "edge[?protocol]",
       style: {
-        // Above the boxes, whose backgrounds would otherwise cover lines into them.
-        "z-compound-depth": "top",
         width: 2,
         "line-color": "#c2410c",
         "target-arrow-shape": "none",
-        // Bezier lines out of the boxes are not drawn; straight ones are.
-        "curve-style": "straight",
-        label: "data(label)",
+        "curve-style": "bezier",
+        // The role by the participant it names, so lines from one protocol do not
+        // pile their labels up midway.
+        "target-label": "data(label)",
+        "target-text-offset": 40,
         "font-size": 10,
         "font-family": "Inter, system-ui, sans-serif",
         color: color("--text-muted"),
@@ -284,7 +308,8 @@ function graphStyle() {
 export default function GraphPage({ workspace }) {
   const containerRef = useRef(null);
   const graphRef = useRef(null);
-  // Each crate, package or module box's label overlay, by box id.
+  // Each box's label overlay (a crate's, a package's, or the behaviour map's
+  // box of what nothing links), by box id.
   const labelsRef = useRef(new Map());
   const [query, setQuery] = useState("");
   // The graph whose initial layout has finished, so focus can be applied to it.
@@ -383,7 +408,7 @@ export default function GraphPage({ workspace }) {
     graphRef.current = graph;
     // Hidden until laid out and focused, so the unarranged graph never shows.
     containerRef.current.style.visibility = "hidden";
-    const initial = graph.layout({ ...layoutFor(view, elements), fit: false });
+    const initial = graph.layout({ ...layoutFor(view), fit: false });
     initial.one("layoutstop", () => {
       if (graphRef.current !== graph) return;
       setReadyGraph(graph);
@@ -445,7 +470,7 @@ export default function GraphPage({ workspace }) {
     graph.nodes().stop(true);
     clearFocus(graph);
     // The camera follows once the nodes have moved, so it never races the layout's own.
-    const layout = graph.layout({ ...layoutFor(view, elements), ...animation, fit: false });
+    const layout = graph.layout({ ...layoutFor(view), ...animation, fit: false });
     layout.one("layoutstop", () => graph.animate(fullView(graph), cameraMove));
     layout.run();
   }

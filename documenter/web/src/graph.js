@@ -53,31 +53,31 @@ export function graphElements(workspace) {
 
 const stem = (path) => path.split("/").pop().replace(/\.[^.]+$/u, "");
 
-// The behaviour map, over the same crate and package boxes. Each box holds its
+// The behaviour map: what does something, and what it works with. Its nodes are
 // state machines (state models without participants, named by their model and
-// module), its computations (Lean oracles), the modules that take part in a
-// protocol, and its other modules, which nothing specifies. A protocol (a
-// state model with participants) is a node outside the boxes, linked to each
-// participant: a module, the machine modelled beside it if it has one (its
-// first, if several), or something outside the workspace, in a boundary box.
-// Folded modules that nothing specifies are left out, as in the module graph.
+// module), protocols (state models with participants), computations (Lean
+// oracles), the modules a protocol names that have no machine (shown through
+// their machines if they have any), and what a protocol names outside the
+// workspace. Protocols link to their participants, labelled by role. Uses link
+// the rest, worked out from the module graph: a module's machines (or itself,
+// as a participant) use another module's when its module reaches that one
+// through modules with no node here, and its own module's computations; a module with only
+// computations uses through each of them. Modules nothing specifies have no
+// node, and nodes nothing links sit apart, in a box of their own.
 export function behaviourElements(workspace) {
-  const languages = new Map(workspace.modules.map((module) => [module.crate_name, module.language]));
-  const boxes = [...languages].map(([name, language]) => ({
-    data: { id: `__crate__${name}`, label: name, box: true, language },
-  }));
-  const parentOf = (module) => `__crate__${module.crate_name}`;
   const nodes = [];
   const machines = new Map();
+  const computations = new Map();
   for (const module of workspace.modules) {
     for (const spec of module.state_models.filter((model) => model.participants.length === 0)) {
       const id = `machine:${spec.path}`;
-      if (!machines.has(module.id)) machines.set(module.id, id);
-      nodes.push({ data: { id, item: id, kind: "machine", label: `${stem(spec.path)}\n${module.name}`, module: module.id, path: spec.path, parent: parentOf(module), fileBacked: true } });
+      machines.set(module.id, [...(machines.get(module.id) ?? []), id]);
+      nodes.push({ data: { id, item: id, kind: "machine", label: `${stem(spec.path)}\n${module.name}`, module: module.id, path: spec.path, fileBacked: true } });
     }
     for (const oracle of module.oracles) {
       const id = `oracle:${oracle.path}`;
-      nodes.push({ data: { id, item: id, kind: "computation", label: stem(oracle.path), module: module.id, path: oracle.path, parent: parentOf(module), fileBacked: true } });
+      computations.set(module.id, [...(computations.get(module.id) ?? []), id]);
+      nodes.push({ data: { id, item: id, kind: "computation", label: `${stem(oracle.path)}\n${module.name}`, module: module.id, path: oracle.path, fileBacked: true } });
     }
   }
   const participants = new Set();
@@ -90,7 +90,7 @@ export function behaviourElements(workspace) {
       nodes.push({ data: { id, item: id, kind: "protocol", label: stem(spec.path).replaceAll("_", " "), module: module.id, path: spec.path, fileBacked: true } });
       for (const participant of spec.participants) {
         const targets = participant.boundary === null
-          ? participant.modules.map((target) => machines.get(target) ?? target)
+          ? participant.modules.flatMap((target) => machines.get(target) ?? [target])
           : [`boundary:${participant.boundary}`];
         if (participant.boundary !== null) boundary.set(targets[0], participant.boundary);
         for (const target of participant.modules) if (!machines.has(target)) participants.add(target);
@@ -104,54 +104,39 @@ export function behaviourElements(workspace) {
     }
   }
   for (const module of workspace.modules) {
-    if (machines.has(module.id)) continue;
-    const kind = participants.has(module.id) ? "participant" : "unspecified";
+    if (!participants.has(module.id)) continue;
     const label = module.id === module.crate_name ? (module.language === "javascript" ? "package root" : "crate root") : module.name;
-    // Modules with only computations show those; their own node would be empty.
-    if (kind === "unspecified" && (module.oracles.length > 0 || module.folded)) continue;
-    nodes.push({ data: { id: module.id, item: module.id, kind, label, parent: parentOf(module), fileBacked: module.file_backed } });
+    nodes.push({ data: { id: module.id, item: module.id, kind: "participant", label, fileBacked: module.file_backed } });
   }
-  const boundaryBox = boundary.size > 0 ? [{ data: { id: "__boundary__", label: "boundary", box: true } }] : [];
-  const actors = [...boundary].map(([id, label]) => ({ data: { id, item: id, kind: "boundary", label, parent: "__boundary__", fileBacked: true } }));
+  for (const [id, label] of boundary) nodes.push({ data: { id, item: id, kind: "boundary", label, fileBacked: true } });
   // A participant that names no module would leave a dangling edge.
-  const ids = new Set([...nodes, ...actors].map((node) => node.data.id));
-  return [...boxes, ...boundaryBox, ...nodes, ...actors, ...[...edges.values()].filter((edge) => ids.has(edge.data.target))];
-}
+  const ids = new Set(nodes.map((node) => node.data.id));
+  for (const [id, edge] of edges) if (!ids.has(edge.data.target)) edges.delete(id);
 
-// Where the behaviour map's nodes go: each box a grid, side by side and the
-// boundary last, its machines and protocol participants first, then its
-// computations, then what nothing specifies; each protocol above the middle of
-// its participants, higher where another protocol is already there. Positions
-// are centres; boxes fit their children.
-export function behaviourPositions(elements, { columns = 3, cellWidth = 210, cellHeight = 84, gap = 160 } = {}) {
-  const rank = { machine: 0, participant: 0, boundary: 0, computation: 1, unspecified: 2 };
-  const boxes = elements.filter((element) => element.data.box).map((element) => element.data.id);
-  boxes.sort((a, b) => (a === "__boundary__") - (b === "__boundary__"));
-  const positions = {};
-  let left = 0;
-  for (const box of boxes) {
-    const children = elements
-      .filter((element) => element.data.parent === box)
-      .sort((a, b) => rank[a.data.kind] - rank[b.data.kind] || a.data.label.localeCompare(b.data.label));
-    const width = box === "__boundary__" ? 1 : columns;
-    children.forEach((child, index) => {
-      positions[child.data.id] = {
-        x: left + (index % width) * cellWidth + cellWidth / 2,
-        y: Math.floor(index / width) * cellHeight + cellHeight / 2,
-      };
-    });
-    left += Math.min(width, Math.max(children.length, 1)) * cellWidth + gap;
+  const actors = (module) => machines.get(module) ?? (participants.has(module) ? [module] : []);
+  const ends = (module) => (actors(module).length > 0 ? actors(module) : computations.get(module) ?? []);
+  const uses = (source, target) => {
+    const id = `${source} uses ${target}`;
+    if (source !== target) edges.set(id, { data: { id, source, target, uses: true } });
+  };
+  const next = new Map();
+  for (const edge of workspace.edges) next.set(edge.source, [...(next.get(edge.source) ?? []), edge.target]);
+  for (const home of workspace.modules.map((module) => module.id).filter((module) => ends(module).length > 0)) {
+    for (const actor of actors(home)) for (const computation of computations.get(home) ?? []) uses(actor, computation);
+    const seen = new Set([home]);
+    const stack = [...(next.get(home) ?? [])];
+    while (stack.length > 0) {
+      const module = stack.pop();
+      if (seen.has(module)) continue;
+      seen.add(module);
+      if (ends(module).length === 0) stack.push(...(next.get(module) ?? []));
+      else for (const source of ends(home)) for (const target of ends(module)) uses(source, target);
+    }
   }
-  const placed = [];
-  for (const protocol of elements.filter((element) => element.data.kind === "protocol")) {
-    const ends = elements
-      .filter((element) => element.data.source === protocol.data.id && positions[element.data.target])
-      .map((element) => positions[element.data.target].x);
-    const x = ends.length > 0 ? ends.reduce((sum, end) => sum + end, 0) / ends.length : 0;
-    let y = -cellHeight * 1.5;
-    while (placed.some((other) => Math.abs(other.x - x) < cellWidth && other.y === y)) y -= cellHeight;
-    positions[protocol.data.id] = { x, y };
-    placed.push({ x, y });
-  }
-  return positions;
+
+  const linked = new Set([...edges.values()].flatMap((edge) => [edge.data.source, edge.data.target]));
+  const apart = nodes.filter((node) => !linked.has(node.data.id));
+  for (const node of apart) node.data.parent = "__unlinked__";
+  const box = apart.length > 0 ? [{ data: { id: "__unlinked__", label: "linked to nothing yet", box: true } }] : [];
+  return [...box, ...nodes, ...edges.values()];
 }

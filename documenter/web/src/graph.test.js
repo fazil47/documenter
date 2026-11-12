@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { behaviourElements, behaviourPositions, graphElements } from "./graph.js";
+import { behaviourElements, graphElements } from "./graph.js";
 
 describe("graphElements", () => {
   it("contracts folded modules into their nearest visible parents", () => {
@@ -121,11 +121,20 @@ function edge(source, target) {
 
 describe("behaviourElements", () => {
   const spec = (path, participants = []) => ({ path, summary: "", participants, messages: [] });
+  const module = (id, specs = {}) => ({
+    id,
+    crate_name: id.split("::")[0],
+    name: id.split("::").at(-1),
+    language: "rust",
+    file_backed: true,
+    state_models: specs.state_models ?? [],
+    oracles: specs.oracles ?? [],
+  });
   const workspace = {
     modules: [
-      { id: "app", crate_name: "app", name: "app", language: "rust", file_backed: true, state_models: [], oracles: [] },
-      { id: "app::watch", crate_name: "app", name: "watch", language: "rust", file_backed: true, state_models: [spec("src/watch/quint/debounce.qnt")], oracles: [] },
-      { id: "app::server", crate_name: "app", name: "server", language: "rust", file_backed: true, oracles: [spec("src/server/oracle/Paths.lean")], state_models: [
+      module("app"),
+      module("app::watch", { state_models: [spec("src/watch/quint/debounce.qnt")] }),
+      module("app::server", { oracles: [spec("src/server/oracle/Paths.lean")], state_models: [
         spec("src/server/quint/saving.qnt", [
           { role: "page", modules: ["web::sync"], boundary: null },
           { role: "server", modules: ["app::server"], boundary: null },
@@ -134,23 +143,37 @@ describe("behaviourElements", () => {
           { role: "ghost", modules: ["app::gone"], boundary: null },
           { role: "reader", modules: ["web::sync"], boundary: null },
         ]),
-      ] },
-      { id: "web::sync", crate_name: "web", name: "sync", language: "javascript", file_backed: true, state_models: [], oracles: [] },
-      { id: "web::page", crate_name: "web", name: "page", language: "javascript", file_backed: true, state_models: [], oracles: [] },
+      ] }),
+      module("app::glue"),
+      module("app::analysis", { oracles: [spec("src/analysis/oracle/Workspace.lean")] }),
+      module("app::cfg", { oracles: [spec("src/analysis/cfg/oracle/Cfg.lean")] }),
+      module("app::lonely", { oracles: [spec("src/lonely/oracle/Lonely.lean")] }),
+      module("web::sync"),
+      module("web::page"),
     ],
-    edges: [],
+    edges: [
+      edge("app", "app::server"),
+      edge("app::server", "app::glue"),
+      edge("app::glue", "app::analysis"),
+      edge("app::glue", "app::watch"),
+      edge("app::analysis", "app::cfg"),
+      edge("app::analysis", "app::glue"),
+      edge("web::page", "web::sync"),
+    ],
   };
   const elements = behaviourElements(workspace);
   const byId = Object.fromEntries(elements.map((element) => [element.data.id, element.data]));
+  const uses = elements.filter((element) => element.data.uses).map((element) => [element.data.source, element.data.target]);
 
-  it("maps machines, protocols, computations, participants and the boundary", () => {
-    expect(byId["machine:src/watch/quint/debounce.qnt"]).toMatchObject({ kind: "machine", parent: "__crate__app" });
+  it("maps machines, protocols, computations, participants and the boundary, and no other modules", () => {
+    expect(byId["machine:src/watch/quint/debounce.qnt"]).toMatchObject({ kind: "machine", label: "debounce\nwatch" });
     expect(byId["protocol:src/server/quint/saving.qnt"]).toMatchObject({ kind: "protocol", label: "saving" });
-    expect(byId["oracle:src/server/oracle/Paths.lean"]).toMatchObject({ kind: "computation", label: "Paths" });
-    expect(byId["web::sync"]).toMatchObject({ kind: "participant", parent: "__crate__web" });
-    expect(byId["web::page"]).toMatchObject({ kind: "unspecified" });
-    expect(byId["boundary:the file"]).toMatchObject({ kind: "boundary", parent: "__boundary__" });
-    expect(byId.__boundary__).toMatchObject({ box: true });
+    expect(byId["oracle:src/server/oracle/Paths.lean"]).toMatchObject({ kind: "computation", label: "Paths\nserver" });
+    expect(byId["web::sync"]).toMatchObject({ kind: "participant" });
+    expect(byId["boundary:the file"]).toMatchObject({ kind: "boundary" });
+    expect(byId.app).toBeUndefined();
+    expect(byId["app::glue"]).toBeUndefined();
+    expect(byId["web::page"]).toBeUndefined();
   });
 
   it("links a protocol to each participant, through a machine modelled beside one", () => {
@@ -165,14 +188,20 @@ describe("behaviourElements", () => {
     ]);
   });
 
-  it("lays boxes out side by side, the boundary last, and protocols above their participants", () => {
-    const positions = behaviourPositions(elements);
-    const x = (id) => positions[id].x;
-    expect(Math.max(x("app"), x("app::server"))).toBeLessThan(Math.min(x("web::sync"), x("web::page")));
-    expect(x("boundary:the file")).toBeGreaterThan(x("web::page"));
-    const protocol = positions["protocol:src/server/quint/saving.qnt"];
-    expect(protocol.y).toBeLessThan(Math.min(...Object.values(positions).filter((position) => position !== protocol).map((position) => position.y)));
-    const ends = ["web::sync", "app::server", "machine:src/watch/quint/debounce.qnt", "boundary:the file"].map(x);
-    expect(protocol.x).toBeCloseTo(ends.reduce((sum, end) => sum + end, 0) / ends.length);
+  it("links uses through modules with no node, stopping at the first module with one", () => {
+    expect(uses).toEqual(expect.arrayContaining([
+      ["app::server", "oracle:src/server/oracle/Paths.lean"],
+      ["app::server", "machine:src/watch/quint/debounce.qnt"],
+      ["app::server", "oracle:src/analysis/oracle/Workspace.lean"],
+      ["oracle:src/analysis/oracle/Workspace.lean", "oracle:src/analysis/cfg/oracle/Cfg.lean"],
+      ["oracle:src/analysis/oracle/Workspace.lean", "machine:src/watch/quint/debounce.qnt"],
+    ]));
+    expect(uses).toHaveLength(5);
+  });
+
+  it("sets apart what nothing links", () => {
+    expect(byId["oracle:src/lonely/oracle/Lonely.lean"]).toMatchObject({ parent: "__unlinked__" });
+    expect(byId.__unlinked__).toMatchObject({ box: true });
+    expect(byId["app::server"].parent).toBeUndefined();
   });
 });
