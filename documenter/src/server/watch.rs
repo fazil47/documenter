@@ -135,6 +135,8 @@ fn ignored_path(root: &Path, relative: &Path) -> bool {
 mod tests {
     use std::path::PathBuf;
 
+    use crate::model_runs::model_runs;
+
     use super::*;
 
     #[test]
@@ -205,32 +207,6 @@ mod tests {
         assert_eq!(next().await, Some(Change::Workspace));
     }
 
-    /// Random runs of `quint/debounce.qnt`, as ITF traces, or none without Quint.
-    fn model_runs(count: usize) -> Vec<serde_json::Value> {
-        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let output = tempfile::tempdir().unwrap();
-        let ran = std::process::Command::new("npx")
-            .current_dir(manifest.join("web"))
-            .args(["--no-install", "quint", "run", "--mbt", "--max-steps=12"])
-            .arg(format!("--n-traces={count}"))
-            .arg(format!(
-                "--out-itf={}/run_{{seq}}.itf.json",
-                output.path().display()
-            ))
-            .arg(manifest.join("src/server/watch/quint/debounce.qnt"))
-            .output();
-        if !ran.is_ok_and(|ran| ran.status.success()) {
-            eprintln!("skipped: Quint is not installed (npm install in documenter/web)");
-            return Vec::new();
-        }
-        std::fs::read_dir(output.path())
-            .unwrap()
-            .map(|entry| {
-                serde_json::from_slice(&std::fs::read(entry.unwrap().path()).unwrap()).unwrap()
-            })
-            .collect()
-    }
-
     fn model_change(value: &serde_json::Value) -> Change {
         match value["tag"].as_str() {
             Some("Workspace") => Change::Workspace,
@@ -250,7 +226,8 @@ mod tests {
     /// reported exactly the changes the model has.
     #[tokio::test(start_paused = true)]
     async fn debounces_as_its_model_does() {
-        for run in model_runs(50) {
+        let seed = crate::model_runs::seed();
+        for run in model_runs("src/server/watch/quint/debounce.qnt", 50, 12, seed) {
             let (events, raw) = mpsc::unbounded_channel();
             let (changes, mut reported) = mpsc::unbounded_channel();
             let task = tokio::spawn(debounce(raw, changes));
@@ -277,7 +254,7 @@ mod tests {
                     .iter()
                     .map(model_change)
                     .collect::<Vec<_>>();
-                assert_eq!(seen, expected, "after {state}");
+                assert_eq!(seen, expected, "after {state} (Quint seed {seed})");
             }
             task.abort();
         }

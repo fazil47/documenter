@@ -322,8 +322,9 @@ impl Page {
     }
 
     /// The user answers the warning by discarding their unsaved edits.
+    // As `NoteSync.discard`: a reload already under way shows what it fetches.
     async fn discard(&self) {
-        {
+        let reloading = {
             let mut state = self.state.lock().unwrap();
             if !state.warning {
                 return;
@@ -335,9 +336,12 @@ impl Page {
             state.discarded.extend(unsaved);
             state.editor = state.loaded.content.clone();
             state.warning = false;
-        }
+            state.reloading
+        };
         self.world.step(format!("{} discards its edits", self.name));
-        self.refresh().await;
+        if !reloading {
+            self.refresh().await;
+        }
     }
 }
 
@@ -400,6 +404,28 @@ fn workspace() -> &'static (tempfile::TempDir, Workspace) {
     })
 }
 
+/// The server's state for `workspace`, keeping notes in `notes` and files in `storage`.
+fn app_state(workspace: &Workspace, notes: Notes, storage: Storage) -> Arc<AppState> {
+    let root = workspace.root().to_path_buf();
+    let (revisions, _) = broadcast::channel(64);
+    Arc::new(AppState {
+        root: root.clone(),
+        token: "test-token".to_owned(),
+        model: RwLock::new(ModelState {
+            revision: 1,
+            workspace: workspace.clone(),
+        }),
+        refresh: tokio::sync::Mutex::new(()),
+        revisions,
+        documents: RwLock::new(HashMap::new()),
+        scheduled_refresh: Mutex::new(None),
+        language_servers: LanguageServers::new(root),
+        settings: SettingsStore::at(None),
+        notes,
+        storage,
+    })
+}
+
 /// Runs the simulation for `seed`, returning its steps, or why it failed.
 async fn simulate(seed: u64) -> Result<Vec<String>, String> {
     let (_, workspace) = workspace();
@@ -418,23 +444,7 @@ async fn simulate(seed: u64) -> Result<Vec<String>, String> {
         events,
         replacing: Mutex::new(false),
     });
-    let (revisions, _) = broadcast::channel(64);
-    let state = Arc::new(AppState {
-        root: root.clone(),
-        token: "test-token".to_owned(),
-        model: RwLock::new(ModelState {
-            revision: 1,
-            workspace: workspace.clone(),
-        }),
-        refresh: tokio::sync::Mutex::new(()),
-        revisions,
-        documents: RwLock::new(HashMap::new()),
-        scheduled_refresh: Mutex::new(None),
-        language_servers: LanguageServers::new(root.clone()),
-        settings: SettingsStore::at(None),
-        notes,
-        storage: Storage::simulated(disk.clone()),
-    });
+    let state = app_state(workspace, notes, Storage::simulated(disk.clone()));
     let (changes, debounced) = mpsc::unbounded_channel();
     let debouncer = tokio::spawn(debounce(raw, changes));
     follow_changes(&state, debounced);
@@ -571,4 +581,103 @@ async fn note_saving_survives_simulated_races() {
 #[tokio::test(start_paused = true)]
 async fn a_seed_replays_exactly() {
     assert_eq!(simulate(7).await, simulate(7).await);
+}
+
+/// A note's text in the model of `quint/note_saving.qnt`: the set of edits in it.
+fn note_text(edits: &[u64]) -> String {
+    let mut text = "# Note\n".to_owned();
+    for edit in edits {
+        text.push_str(&format!("edit {edit}\n"));
+    }
+    text
+}
+
+/// Replays runs of `quint/note_saving.qnt` against the real server on the real
+/// disk, playing the page and the outside editor as each run does: after
+/// every step the file holds what the model's disk does, each save is written
+/// or refused as the model's is, and each reload reads what the model's does.
+/// (`noteSync.test.js` replays the same runs against the page.)
+#[tokio::test]
+async fn saves_and_reloads_as_the_model_does() {
+    use crate::model_runs::{model_runs, numbers};
+
+    let (_, workspace) = workspace();
+    let seed = crate::model_runs::seed();
+    for run in model_runs("src/server/quint/note_saving.qnt", 200, 20, seed) {
+        let store = tempfile::tempdir().unwrap();
+        let notes = Notes::at(store.path().to_path_buf(), workspace.root()).unwrap();
+        let path = notes.folder(MODULE).join(NOTE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let router = router(app_state(workspace, notes, Storage::disk()));
+        let request = async |method: &str, body: Option<Value>| {
+            let uri = format!("/api/note?token=test-token&module={MODULE}&file={NOTE}");
+            let request = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))
+                .unwrap();
+            let response = router.clone().oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (
+                status,
+                serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+            )
+        };
+        // The revision the server gave for each text it sent, which the page
+        // saves over once it has loaded that text.
+        let mut revisions = HashMap::new();
+        let mut steps = Vec::new();
+        for state in run["states"].as_array().unwrap() {
+            let text = |name: &str| note_text(&numbers(&state[name]));
+            let action = state["mbt::actionTaken"].as_str().unwrap();
+            steps.push(action);
+            let context = format!("after {} (Quint seed {seed})", steps.join(", "));
+            match action {
+                "init" => {
+                    std::fs::write(&path, text("disk")).unwrap();
+                    let (_, note) = request("GET", None).await;
+                    revisions.insert(text("disk"), note["revision"].as_str().unwrap().to_owned());
+                }
+                "editOutside" => atomic_write(&path, &text("disk")).unwrap(),
+                "sendSave" => {
+                    let revision = revisions.get(&text("loaded")).unwrap_or_else(|| {
+                        panic!("the server never sent the loaded text, {context}")
+                    });
+                    let body = json!({ "content": text("editor"), "revision": revision });
+                    let (status, saved) = request("PUT", Some(body)).await;
+                    let written = state["save"]["tag"] == "Written";
+                    let expected = if written {
+                        StatusCode::OK
+                    } else {
+                        StatusCode::CONFLICT
+                    };
+                    assert_eq!(status, expected, "save {context}");
+                    if written {
+                        assert_eq!(saved["content"], text("editor").as_str(), "saved {context}");
+                        revisions.insert(
+                            text("editor"),
+                            saved["revision"].as_str().unwrap().to_owned(),
+                        );
+                    }
+                }
+                "readForReload" => {
+                    let (status, note) = request("GET", None).await;
+                    assert_eq!(status, StatusCode::OK, "reload {context}");
+                    let read = note_text(&numbers(&state["reload"]["value"]));
+                    assert_eq!(note["content"], read.as_str(), "reload {context}");
+                    revisions.insert(read, note["revision"].as_str().unwrap().to_owned());
+                }
+                // The page's own steps.
+                "typeEdit" | "receiveSave" | "notify" | "discard" | "receiveReload" => {}
+                other => panic!("unknown action {other}, {context}"),
+            }
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                text("disk"),
+                "disk {context}"
+            );
+        }
+    }
 }

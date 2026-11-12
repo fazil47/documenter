@@ -94,12 +94,14 @@ export class NoteSync {
     }
   }
 
-  // Drops unsaved edits at once, so anything typed while the note reloads is kept.
+  // Drops unsaved edits at once, so anything typed while the note reloads is
+  // kept. A reload already under way shows what it fetches, now that nothing
+  // unsaved is in the way; a later change is notified, and fetched, anyway.
   discard() {
     this.content = this.document.content;
     this.warning = false;
     this.#changed();
-    return this.refresh();
+    return this.#reloading ?? this.refresh();
   }
 
   // Saves `content` (the editor's text by default) over `revision`. Keeps

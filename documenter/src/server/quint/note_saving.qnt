@@ -14,7 +14,12 @@
 // replies and notifications are separate steps, so a run interleaves them with
 // typing and outside writes in every order.
 //
-// Checked with `quint run --invariant=invariant`.
+// Checked with `quint run --invariant=invariant`. Random runs of it are also
+// replayed against the real code (`quint run --mbt`): against the server, which
+// must write, refuse and read as the run does
+// (`saves_and_reloads_as_the_model_does` in `server/simulation.rs`), and against
+// `NoteSync`, which must hold the run's editor, loaded note and warning after
+// every step (`noteSync.test.js`).
 module note_saving {
   type Text = Set[int]
   type Save = NoSave | Written(Text) | Refused
@@ -97,8 +102,9 @@ module note_saving {
       | NoSave => all { false, loaded' = loaded, warning' = warning }
     },
     save' = NoSave,
-    // A reload that read the file before this reply fetches again.
-    reload' = match reload { | Read(_) => Requested | _ => reload },
+    // A reload in flight fetches again: the page cannot tell whether the server
+    // read the file before or after this save.
+    reload' = match reload { | NoReload => NoReload | _ => Requested },
     editor' = editor, disk' = disk, notifications' = notifications, made' = made,
     discarded' = discarded, nextEdit' = nextEdit,
   }

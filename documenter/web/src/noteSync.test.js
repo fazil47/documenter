@@ -5,6 +5,12 @@
 // it, and a page only warns of an outside change when the disk holds something
 // it has not loaded. Once things settle, a page without unsaved edits shows
 // what is on disk.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
@@ -175,4 +181,127 @@ describe("NoteSync", () => {
       { numRuns: 3000 },
     );
   });
+});
+
+// Random runs of the model, drawn with `seed`, as ITF traces; none without
+// Quint, and a model Quint cannot run fails.
+function modelRuns(count, steps, seed) {
+  const web = fileURLToPath(new URL("..", import.meta.url));
+  if (!existsSync(join(web, "node_modules/.bin/quint"))) return [];
+  const output = mkdtempSync(join(tmpdir(), "note-saving-"));
+  try {
+    execFileSync("npx", [
+      "--no-install", "quint", "run", "--mbt", `--max-steps=${steps}`, `--n-traces=${count}`,
+      `--max-samples=${count}`, `--seed=${seed}`, `--out-itf=${join(output, "run_{seq}.itf.json")}`,
+      "../src/server/quint/note_saving.qnt",
+    ], { cwd: web, stdio: "pipe" });
+    return readdirSync(output).map((file) => JSON.parse(readFileSync(join(output, file), "utf8")));
+  } finally {
+    rmSync(output, { recursive: true, force: true });
+  }
+}
+
+// A note's text in the model: the set of edits in it, as the Rust replay writes it.
+const noteText = (set) => `# Note\n${set["#set"].map((edit) => Number(edit["#bigint"])).sort((a, b) => a - b).map((edit) => `edit ${edit}\n`).join("")}`;
+
+describe("NoteSync against its state model", () => {
+  // Different runs each time; a failure names the seed to draw them again.
+  const seed = Math.floor(Math.random() * 2 ** 31);
+  const runs = modelRuns(200, 20, seed);
+
+  // The model's runs replayed against the page: the test plays the user and a
+  // server whose replies arrive exactly when the run's do, and after every step
+  // the editor, the loaded note and the warning are the model's.
+  it.skipIf(runs.length === 0)("follows every run of quint/note_saving.qnt", async () => {
+    for (const [index, run] of runs.entries()) {
+      // A fetch sent before a save may be answered before its reply or after it;
+      // runs take turns.
+      const fetchesFirst = index % 2 === 0;
+      let disk = "";
+      const replies = { save: null, fetches: [] };
+      const reply = (value) => {
+        let settle;
+        const promise = new Promise((resolve, reject) => {
+          settle = { resolve, reject };
+        });
+        return { promise, settle, value };
+      };
+      const server = {
+        // Read when the run's readForReload step comes.
+        fetch: () => {
+          const pending = reply(undefined);
+          replies.fetches.push(pending);
+          return pending.promise;
+        },
+        // Checked and written at once, as the model's sendSave is; answered at receiveSave.
+        save: (content, revision) => {
+          const written = revision === disk;
+          if (written) disk = content;
+          replies.save = reply(written ? { content, revision: content } : Object.assign(new Error("changed"), { status: 409 }));
+          return replies.save.promise;
+        },
+      };
+      // Until every promise the step set off has settled.
+      const settle = () => new Promise((resolve) => setImmediate(resolve));
+      let sync;
+      const steps = [];
+      for (const state of run.states) {
+        const action = state["mbt::actionTaken"];
+        const set = (value) => `{${value["#set"].map((edit) => edit["#bigint"]).join(",")}}`;
+        const variant = (value) => value.tag + (value.value["#set"] ? set(value.value) : "");
+        steps.push(`${action} → disk ${set(state.disk)} loaded ${set(state.loaded)} editor ${set(state.editor)} save ${variant(state.save)} reload ${variant(state.reload)}${state.warning ? " warning" : ""}`);
+        if (action === "init") {
+          disk = noteText(state.disk);
+          sync = new NoteSync(server, () => {});
+          const loading = sync.load();
+          replies.fetches.shift().settle.resolve({ content: disk, revision: disk });
+          await loading;
+        } else if (action === "typeEdit") {
+          sync.edit(noteText(state.editor));
+        } else if (action === "editOutside") {
+          disk = noteText(state.disk);
+        } else if (action === "sendSave") {
+          sync.save();
+        } else if (action === "receiveSave") {
+          // A fetch in flight is answered too, and the page fetches again, as it
+          // cannot tell whether the file was read before this save.
+          const stale = replies.fetches.splice(0);
+          const answerStale = () => {
+            for (const fetch of stale) fetch.settle.resolve(fetch.value ?? { content: disk, revision: disk });
+          };
+          const { settle: done, value } = replies.save;
+          replies.save = null;
+          if (fetchesFirst) answerStale();
+          if (value instanceof Error) done.reject(value);
+          else done.resolve(value);
+          if (!fetchesFirst) {
+            await settle();
+            answerStale();
+          }
+        } else if (action === "notify") {
+          sync.refresh();
+        } else if (action === "discard") {
+          sync.discard();
+        } else if (action === "readForReload") {
+          replies.fetches[0].value = { content: disk, revision: disk };
+        } else if (action === "receiveReload") {
+          const fetch = replies.fetches.shift();
+          fetch.settle.resolve(fetch.value);
+        } else {
+          throw new Error(`unknown action ${action}`);
+        }
+        await settle();
+        const where = `after\n  ${steps.join("\n  ")}\n(Quint seed ${seed})\n`;
+        expect(sync.content, where).toBe(noteText(state.editor));
+        expect(sync.document.content, where).toBe(noteText(state.loaded));
+        expect(sync.warning, where).toBe(state.warning);
+        expect(disk, where).toBe(noteText(state.disk));
+        // As many fetches in flight as the model has reloads: none, or one once
+        // read; one requested waits for a save in flight before it is sent.
+        const reloading = state.reload.tag !== "NoReload";
+        const waiting = state.reload.tag === "Requested" && state.save.tag !== "NoSave";
+        if (!waiting) expect(replies.fetches.length, where).toBe(reloading ? 1 : 0);
+      }
+    }
+  }, 60_000);
 });

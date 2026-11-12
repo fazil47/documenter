@@ -223,13 +223,17 @@ src/analysis/cfg/oracle/Cfg.lean      # a Lean oracle
 ```
 
 A state model is a state machine whose invariants `npm run models` checks on
-random runs; it names an invariant `invariant`. Saving notes is also simulated
-deterministically, checking the same invariants on real code: `cargo test` runs
-note pages and an outside editor against the real server on a simulated disk,
-one seed deciding every delay and failure (`SIMULATION_SEEDS=2000` runs more),
-and `npm test` runs the page's `NoteSync` with fast-check's scheduler deciding
-the order of every request and reply. An oracle defines in Lean what a module's
-results mean, with proofs about them; `lakefile.toml` at the root builds them,
-and property tests compare the code, Rust and JavaScript, with them. A module's
-page lists each oracle with the oracles it imports, and a focused module's card
-in the graph links to them. Each file's leading comment is its summary.
+random runs; it names an invariant `invariant`. Tests also replay random runs of
+a model against the code it describes (`quint run --mbt` writes them as JSON
+traces), checking after every step that the code is in the state the run is in:
+the watcher's debounce, the server's saves and reloads, and the note page's
+`NoteSync`. Saving notes is also simulated deterministically, checking the same
+invariants on real code: `cargo test` runs note pages and an outside editor
+against the real server on a simulated disk, one seed deciding every delay and
+failure (`SIMULATION_SEEDS=2000` runs more), and `npm test` runs the page's
+`NoteSync` with fast-check's scheduler deciding the order of every request and
+reply. An oracle defines in Lean what a module's results mean, with proofs about
+them; `lakefile.toml` at the root builds them, and property tests compare the
+code, Rust and JavaScript, with them. A module's page lists each oracle with the
+oracles it imports, and a focused module's card in the graph links to them. Each
+file's leading comment is its summary.
