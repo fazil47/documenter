@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use serde::Serialize;
 
-use self::model::{ApiItem, Edge, Module, Spec, Test, summary};
+pub(crate) use self::model::Spec;
+use self::model::{ApiItem, Edge, Module, Test, summary};
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Workspace {
@@ -72,7 +73,8 @@ impl Workspace {
         for module in &mut analysis.modules {
             module.folded = module.id.contains("::") && settings.folds(&module.name);
         }
-        specs::attach(&root, &mut analysis.modules);
+        let spec_warnings = specs::attach(&root, &mut analysis.modules);
+        analysis.warnings.extend(spec_warnings);
         Ok(Self {
             root,
             modules: analysis.modules,
@@ -144,6 +146,22 @@ impl Workspace {
     pub(crate) fn tests(&self, module_id: &str) -> &[Test] {
         self.module(module_id)
             .map_or(&[], |module| module.tests.as_slice())
+    }
+
+    /// The protocols `module_id` takes part in, wherever their models are.
+    pub(crate) fn protocols(&self, module_id: &str) -> Vec<&Spec> {
+        self.modules
+            .iter()
+            .flat_map(|module| &module.state_models)
+            .filter(|spec| {
+                spec.participants().iter().any(|participant| {
+                    participant
+                        .modules()
+                        .iter()
+                        .any(|module| module == module_id)
+                })
+            })
+            .collect()
     }
 
     /// The Quint and TLA+ state models beside a module.
@@ -429,6 +447,43 @@ mod tests {
                 .ends_with("src/engine.rs")
         );
         assert!(inline.source_path.is_none());
+    }
+
+    #[test]
+    fn finds_protocols_and_warns_of_participants_that_are_not_modules() {
+        let temp = tempdir().unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        fs::create_dir_all(temp.path().join("src/quint")).unwrap();
+        fs::write(temp.path().join("src/lib.rs"), "mod engine;\nmod frame;\n").unwrap();
+        fs::write(temp.path().join("src/engine.rs"), "").unwrap();
+        fs::write(temp.path().join("src/frame.rs"), "").unwrap();
+        fs::write(
+            temp.path().join("src/quint/handshake.qnt"),
+            "// A handshake.\n//\n// participants:\n//   engine: sample::engine\n//   frame: sample::fram\n\
+             //   user (boundary)\n//   the clock\nmodule handshake {}\n",
+        )
+        .unwrap();
+
+        let workspace = Workspace::load(temp.path()).unwrap();
+        let protocol = &workspace.state_models("sample")[0];
+        assert_eq!(protocol.participants().len(), 4);
+        assert_eq!(protocol.summary(), "A handshake.");
+        assert_eq!(
+            workspace.protocols("sample::engine")[0].path(),
+            protocol.path()
+        );
+        assert!(workspace.protocols("sample::frame").is_empty());
+        assert_eq!(
+            workspace.warnings(),
+            [
+                "src/quint/handshake.qnt names sample::fram as a participant, which is not a module",
+                "src/quint/handshake.qnt declares participant `the clock` with no module or `(boundary)`",
+            ]
+        );
     }
 
     #[test]

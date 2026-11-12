@@ -1,15 +1,30 @@
 //! The files beside a module that specify it, found in folders next to its
 //! submodules: state models in `quint/` (`*.qnt`) and `tla/` (`*.tla`), and Lean
 //! oracles in `oracle/` (`*.lean`), whose imports link them to each other.
+//!
+//! A state model whose leading comment declares participants is a protocol
+//! between them; without any it is a state machine of its module:
+//!
+//! ```text
+//! participants:
+//!   page: documenter_web::noteSync
+//!   server: documenter::server, documenter::server::storage
+//!   disk: the note's file (boundary)
+//! messages:
+//!   save → saved | refused (PUT /api/note)
+//! ```
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::model::{Language, Module, Spec, summary};
+use super::model::{Language, Module, Participant, Spec, summary};
 use super::{javascript, rust};
 
 /// Fills in the state models and oracles of `modules`, whose files are under
-/// `root`. A module's specs are in the directory its submodules are in.
-pub(super) fn attach(root: &Path, modules: &mut [Module]) {
+/// `root`. A module's specs are in the directory its submodules are in. Returns
+/// a warning for each participant that names no module, or names neither
+/// modules nor something outside the workspace.
+pub(super) fn attach(root: &Path, modules: &mut [Module]) -> Vec<String> {
     for module in modules.iter_mut() {
         let Some(source) = &module.source_path else {
             continue;
@@ -25,6 +40,29 @@ pub(super) fn attach(root: &Path, modules: &mut [Module]) {
         module.oracles = specs(root, &directory.join("oracle"), "lean");
     }
     link_imports(modules);
+    let ids: BTreeSet<&str> = modules.iter().map(|module| module.id.as_str()).collect();
+    let mut warnings = Vec::new();
+    for spec in modules.iter().flat_map(|module| &module.state_models) {
+        for participant in &spec.participants {
+            for module in participant
+                .modules
+                .iter()
+                .filter(|module| !ids.contains(module.as_str()))
+            {
+                warnings.push(format!(
+                    "{} names {module} as a participant, which is not a module",
+                    spec.path
+                ));
+            }
+            if participant.modules.is_empty() && participant.boundary.is_none() {
+                warnings.push(format!(
+                    "{} declares participant `{}` with no module or `(boundary)`",
+                    spec.path, participant.role
+                ));
+            }
+        }
+    }
+    warnings
 }
 
 fn specs(root: &Path, folder: &Path, extension: &str) -> Vec<Spec> {
@@ -41,14 +79,24 @@ fn specs(root: &Path, folder: &Path, extension: &str) -> Vec<Spec> {
         .into_iter()
         .filter_map(|path| {
             let source = std::fs::read_to_string(&path).ok()?;
+            let comment = leading_comment(&source);
+            let (participants, messages) = declarations(&comment);
+            // The summary is the prose before any declarations.
+            let prose = comment
+                .lines()
+                .take_while(|line| *line != "participants:" && *line != "messages:")
+                .collect::<Vec<_>>()
+                .join("\n");
             Some(Spec {
                 path: path
                     .strip_prefix(root)
                     .unwrap_or(&path)
                     .to_string_lossy()
                     .into_owned(),
-                summary: summary(&leading_comment(&source)),
+                summary: summary(&prose),
                 imports: Vec::new(),
+                participants,
+                messages,
                 source,
             })
         })
@@ -58,10 +106,13 @@ fn specs(root: &Path, folder: &Path, extension: &str) -> Vec<Spec> {
 /// The comment a spec starts with, without its markers or Markdown headings:
 /// `//` lines in Quint, `\*` lines in TLA+, a `/-! ... -/` block in Lean.
 fn leading_comment(source: &str) -> String {
-    // Lean puts a file's imports before its module comment.
+    // Lean puts a file's imports before its module comment, and TLA+ its
+    // `---- MODULE name ----` line.
     let text = source
         .lines()
-        .skip_while(|line| line.starts_with("import ") || line.trim().is_empty())
+        .skip_while(|line| {
+            line.starts_with("import ") || line.starts_with("----") || line.trim().is_empty()
+        })
         .collect::<Vec<_>>()
         .join("\n");
     let lines: Vec<&str> = if let Some(block) = text.strip_prefix("/-!") {
@@ -88,6 +139,63 @@ fn leading_comment(source: &str) -> String {
         .filter(|line| !line.starts_with('#'))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The participants and messages a spec's leading comment declares: the lines
+/// after `participants:` and `messages:`, each block ending at a blank line or
+/// the next block. A participant is `role: module, module`, or something
+/// outside the workspace, `role: what it is (boundary)` or `role (boundary)`,
+/// whose role says what it is. `messages:` are read only with participants.
+fn declarations(comment: &str) -> (Vec<Participant>, Vec<String>) {
+    let mut participants = Vec::new();
+    let mut messages = Vec::new();
+    let mut block = "";
+    for line in comment.lines().map(str::trim) {
+        if line == "participants:" || line == "messages:" || line.is_empty() {
+            block = line;
+            continue;
+        }
+        match block {
+            "participants:" => participants.push(participant(line)),
+            "messages:" => messages.push(line.to_owned()),
+            _ => {}
+        }
+    }
+    (participants, messages)
+}
+
+/// `text` without its `(boundary)` mark, if it has one.
+fn outside(text: &str) -> Option<&str> {
+    text.strip_suffix("(boundary)").map(str::trim)
+}
+
+fn participant(line: &str) -> Participant {
+    let (role, rest) = line.split_once(':').unwrap_or((line, ""));
+    let (role, rest) = (role.trim(), rest.trim());
+    if let Some(role) = outside(role) {
+        return Participant {
+            role: role.to_owned(),
+            modules: Vec::new(),
+            boundary: Some(role.to_owned()),
+        };
+    }
+    if let Some(what) = outside(rest) {
+        return Participant {
+            role: role.to_owned(),
+            modules: Vec::new(),
+            boundary: Some(what.to_owned()),
+        };
+    }
+    Participant {
+        role: role.to_owned(),
+        modules: rest
+            .split(',')
+            .map(str::trim)
+            .filter(|module| !module.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        boundary: None,
+    }
 }
 
 /// The modules a Lean file imports, such as `analysis.oracle.Graph`.
@@ -149,5 +257,43 @@ mod tests {
             lean_imports("import Lean.Data.Json\nimport a.b.C\n\ndef x := 1"),
             ["Lean.Data.Json", "a.b.C"]
         );
+    }
+
+    #[test]
+    fn reads_a_protocols_participants_and_messages() {
+        let comment = leading_comment(
+            "// Saving.\n//\n// participants:\n//   page: web::sync\n//   server: app::server, app::store\n\
+             //   disk: the file (boundary)\n//   user (boundary)\n// messages:\n//   save → saved\n//\n// Notes.\nmodule m {}",
+        );
+        let (participants, messages) = declarations(&comment);
+        let module = |role: &str, modules: &[&str]| Participant {
+            role: role.to_owned(),
+            modules: modules.iter().map(|module| module.to_string()).collect(),
+            boundary: None,
+        };
+        let boundary = |role: &str, what: &str| Participant {
+            role: role.to_owned(),
+            modules: Vec::new(),
+            boundary: Some(what.to_owned()),
+        };
+        assert_eq!(
+            participants,
+            [
+                module("page", &["web::sync"]),
+                module("server", &["app::server", "app::store"]),
+                boundary("disk", "the file"),
+                boundary("user", "user"),
+            ]
+        );
+        assert_eq!(messages, ["save → saved"]);
+        assert_eq!(summary(&comment), "Saving.");
+        assert_eq!(
+            declarations("// A machine.\nmodule m {}"),
+            (Vec::new(), Vec::new())
+        );
+        // Declarations right after the summary stay out of it.
+        let tight =
+            leading_comment("// Saving.\n// participants:\n//   page: web::sync\nmodule m {}");
+        assert_eq!(declarations(&tight).0, [module("page", &["web::sync"])]);
     }
 }

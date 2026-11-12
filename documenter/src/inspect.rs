@@ -165,6 +165,26 @@ fn module(workspace: &Workspace, notes: &anyhow::Result<Notes>, id: &str) -> Str
                 let _ = write!(out, " (imports {})", spec.imports().join(", "));
             }
             out.push('\n');
+            write_participants(&mut out, spec);
+        }
+        out.push('\n');
+    }
+    // Protocols modelled beside another module that this one takes part in.
+    let elsewhere: Vec<_> = workspace
+        .protocols(id)
+        .into_iter()
+        .filter(|spec| {
+            !workspace
+                .state_models(id)
+                .iter()
+                .any(|own| own.path() == spec.path())
+        })
+        .collect();
+    if !elsewhere.is_empty() {
+        let _ = writeln!(out, "takes part in:");
+        for spec in elsewhere {
+            let _ = writeln!(out, "  {}  {}", spec.path(), spec.summary());
+            write_participants(&mut out, spec);
         }
         out.push('\n');
     }
@@ -225,6 +245,36 @@ fn list(out: &mut String, label: &str, ids: &[&str]) {
         let _ = writeln!(out, "{label}: -");
     } else {
         let _ = writeln!(out, "{label}: {}", ids.join(", "));
+    }
+}
+
+/// A protocol's participants and messages, under its line in a module's specs;
+/// nothing for a state machine.
+fn write_participants(out: &mut String, spec: &crate::analysis::Spec) {
+    if spec.participants().is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "    protocol between:");
+    for participant in spec.participants() {
+        match participant.boundary() {
+            Some(what) if what == participant.role() => {
+                let _ = writeln!(out, "      {what} (boundary)");
+            }
+            Some(what) => {
+                let _ = writeln!(out, "      {}: {what} (boundary)", participant.role());
+            }
+            None => {
+                let _ = writeln!(
+                    out,
+                    "      {}: {}",
+                    participant.role(),
+                    participant.modules().join(", ")
+                );
+            }
+        }
+    }
+    if !spec.messages().is_empty() {
+        let _ = writeln!(out, "    messages: {}", spec.messages().join("; "));
     }
 }
 

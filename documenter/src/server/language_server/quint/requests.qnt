@@ -9,6 +9,13 @@
 // or it would wait for a reply that never comes (until its timeout).
 //
 // Checked with `quint run --invariant=invariant`.
+//
+// participants:
+//   client: documenter::server::language_server
+//   server: rust-analyzer or tsc --lsp, a process that may exit (boundary)
+// messages:
+//   request → reply | error (JSON-RPC over stdio)
+//   exit
 module requests {
   type Phase = Idle | Registered | Sent | Answered | Failed
 

@@ -115,8 +115,32 @@ function TestsSection({ module }) {
   );
 }
 
-// Files beside the module that specify it, each with its source a click away.
-function SpecsSection({ id, title, specs, empty, children }) {
+// A protocol's sides: modules of the workspace, linked, or something outside it.
+function Participants({ spec }) {
+  return (
+    <div className="spec-participants">
+      <ul>
+        {spec.participants.map((participant, index) => (
+          <li key={index}>
+            <b>{participant.role}</b>{" "}
+            {participant.boundary === null
+              ? participant.modules.map((id, index) => (
+                <span key={id}>{index > 0 && ", "}<a href={routes.module(id)}><code>{id}</code></a></span>
+              ))
+              : <span className="boundary">{participant.boundary === participant.role ? "" : `${participant.boundary} · `}boundary</span>}
+          </li>
+        ))}
+      </ul>
+      {spec.messages.length > 0 && (
+        <p>Messages: {spec.messages.map((message, index) => <code key={index}>{message}</code>)}</p>
+      )}
+    </div>
+  );
+}
+
+// Files that specify the module, each with its source a click away. A state
+// model is a machine of the module, or a protocol between its participants.
+function SpecsSection({ id, title, specs, empty, children, models = false }) {
   return (
     <section className="content-section" id={id}>
       <h2>{title}</h2>
@@ -128,9 +152,11 @@ function SpecsSection({ id, title, specs, empty, children }) {
               <details>
                 <summary>
                   <code>{spec.path.split("/").pop()}</code>
+                  {models && <span className="badge">{spec.participants.length > 0 ? "protocol" : "machine"}</span>}
                   {spec.summary && <span className="spec-summary">{spec.summary}</span>}
                 </summary>
                 <p className="spec-path">{spec.path}</p>
+                {spec.participants.length > 0 && <Participants spec={spec} />}
                 {spec.imports.length > 0 && (
                   <p className="spec-path">Imports {spec.imports.map((path) => path.split("/").pop()).join(", ")}</p>
                 )}
@@ -180,6 +206,11 @@ export default function ModulePage({ workspace, notes, moduleId }) {
     () => workspace.modules.find((candidate) => candidate.id === moduleId),
     [workspace, moduleId],
   );
+  // Protocols modelled elsewhere that name this module as a participant.
+  const protocols = useMemo(() => workspace.modules
+    .filter((other) => other.id !== moduleId)
+    .flatMap((other) => other.state_models)
+    .filter((spec) => spec.participants.some((participant) => participant.modules.includes(moduleId))), [workspace, moduleId]);
 
   // Sections render after the workspace loads, so a link to one scrolls here.
   const found = Boolean(module);
@@ -216,11 +247,17 @@ export default function ModulePage({ workspace, notes, moduleId }) {
           title="State Model"
           specs={module.state_models}
           empty="No Quint or TLA+ state model describes this module."
+          models
         >
           {module.state_models.length > 0 && (
             <p className="section-note">Checked by <code>npm run models</code> in <code>documenter/web</code>.</p>
           )}
         </SpecsSection>
+        {protocols.length > 0 && (
+          <SpecsSection id="protocols" title="Takes Part In" specs={protocols} empty="" models>
+            <p className="section-note">Protocols modelled beside other modules that this one is a participant of.</p>
+          </SpecsSection>
+        )}
         <SpecsSection
           id="oracles"
           title="Oracles"

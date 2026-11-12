@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { graphElements } from "./graph.js";
+import { behaviourElements, behaviourPositions, graphElements } from "./graph.js";
 
 describe("graphElements", () => {
   it("contracts folded modules into their nearest visible parents", () => {
@@ -118,3 +118,61 @@ function module(id, folded) {
 function edge(source, target) {
   return { source, target };
 }
+
+describe("behaviourElements", () => {
+  const spec = (path, participants = []) => ({ path, summary: "", participants, messages: [] });
+  const workspace = {
+    modules: [
+      { id: "app", crate_name: "app", name: "app", language: "rust", file_backed: true, state_models: [], oracles: [] },
+      { id: "app::watch", crate_name: "app", name: "watch", language: "rust", file_backed: true, state_models: [spec("src/watch/quint/debounce.qnt")], oracles: [] },
+      { id: "app::server", crate_name: "app", name: "server", language: "rust", file_backed: true, oracles: [spec("src/server/oracle/Paths.lean")], state_models: [
+        spec("src/server/quint/saving.qnt", [
+          { role: "page", modules: ["web::sync"], boundary: null },
+          { role: "server", modules: ["app::server"], boundary: null },
+          { role: "watcher", modules: ["app::watch"], boundary: null },
+          { role: "disk", modules: [], boundary: "the file" },
+          { role: "ghost", modules: ["app::gone"], boundary: null },
+          { role: "reader", modules: ["web::sync"], boundary: null },
+        ]),
+      ] },
+      { id: "web::sync", crate_name: "web", name: "sync", language: "javascript", file_backed: true, state_models: [], oracles: [] },
+      { id: "web::page", crate_name: "web", name: "page", language: "javascript", file_backed: true, state_models: [], oracles: [] },
+    ],
+    edges: [],
+  };
+  const elements = behaviourElements(workspace);
+  const byId = Object.fromEntries(elements.map((element) => [element.data.id, element.data]));
+
+  it("maps machines, protocols, computations, participants and the boundary", () => {
+    expect(byId["machine:src/watch/quint/debounce.qnt"]).toMatchObject({ kind: "machine", parent: "__crate__app" });
+    expect(byId["protocol:src/server/quint/saving.qnt"]).toMatchObject({ kind: "protocol", label: "saving" });
+    expect(byId["oracle:src/server/oracle/Paths.lean"]).toMatchObject({ kind: "computation", label: "Paths" });
+    expect(byId["web::sync"]).toMatchObject({ kind: "participant", parent: "__crate__web" });
+    expect(byId["web::page"]).toMatchObject({ kind: "unspecified" });
+    expect(byId["boundary:the file"]).toMatchObject({ kind: "boundary", parent: "__boundary__" });
+    expect(byId.__boundary__).toMatchObject({ box: true });
+  });
+
+  it("links a protocol to each participant, through a machine modelled beside one", () => {
+    const targets = elements
+      .filter((element) => element.data.source === "protocol:src/server/quint/saving.qnt")
+      .map((element) => [element.data.label, element.data.target]);
+    expect(targets).toEqual([
+      ["page, reader", "web::sync"],
+      ["server", "app::server"],
+      ["watcher", "machine:src/watch/quint/debounce.qnt"],
+      ["disk", "boundary:the file"],
+    ]);
+  });
+
+  it("lays boxes out side by side, the boundary last, and protocols above their participants", () => {
+    const positions = behaviourPositions(elements);
+    const x = (id) => positions[id].x;
+    expect(Math.max(x("app"), x("app::server"))).toBeLessThan(Math.min(x("web::sync"), x("web::page")));
+    expect(x("boundary:the file")).toBeGreaterThan(x("web::page"));
+    const protocol = positions["protocol:src/server/quint/saving.qnt"];
+    expect(protocol.y).toBeLessThan(Math.min(...Object.values(positions).filter((position) => position !== protocol).map((position) => position.y)));
+    const ends = ["web::sync", "app::server", "machine:src/watch/quint/debounce.qnt", "boundary:the file"].map(x);
+    expect(protocol.x).toBeCloseTo(ends.reduce((sum, end) => sum + end, 0) / ends.length);
+  });
+});

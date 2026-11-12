@@ -20,6 +20,18 @@
 // (`saves_and_reloads_as_the_model_does` in `server/simulation.rs`), and against
 // `NoteSync`, which must hold the run's editor, loaded note and warning after
 // every step (`noteSync.test.js`).
+//
+// participants:
+//   page: documenter_web::noteSync
+//   server: documenter::server, documenter::server::storage
+//   watcher: documenter::server::watch
+//   disk: the note's file (boundary)
+//   outside: another editor (boundary)
+//   user (boundary)
+// messages:
+//   save → saved | refused (PUT /api/note)
+//   fetch → note (GET /api/note)
+//   changed (event stream)
 module note_saving {
   type Text = Set[int]
   type Save = NoSave | Written(Text) | Refused

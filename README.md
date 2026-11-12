@@ -132,7 +132,13 @@ Clicking a module in the graph focuses it: the camera moves to the module and
 everything it depends on, the rest fades, and a card shows the start of its
 documentation and an **Inspect** button that opens its page. Nodes stay where
 they are. Escape, clicking the background, **Fit**, or the browser's back button
-return to the full graph.
+return to the full graph. The **Behaviour** view maps what the modules do
+instead of what they use: each crate or package box holds its state machines,
+its computations (Lean oracles) and the modules that take part in protocols,
+with the rest faded; each protocol sits above its participants, linked to each
+by its role, and what is outside the workspace (the user, a file, another
+process) is in a boundary box. Focusing an element keeps what it is connected
+to.
 
 Projects can contract structural modules into their parents in the graph by
 matching exact final module names:
@@ -221,6 +227,22 @@ src/server/quint/note_saving.qnt      # a Quint state model (or tla/*.tla for TL
 src/analysis/cfg.rs
 src/analysis/cfg/oracle/Cfg.lean      # a Lean oracle
 ```
+
+A state model whose leading comment names participants is a protocol between
+them rather than one module's state machine. After its summary paragraph:
+
+```text
+// participants:
+//   page: documenter_web::noteSync
+//   server: documenter::server, documenter::server::storage
+//   disk: the note's file (boundary)
+// messages:
+//   save → saved | refused (PUT /api/note)
+```
+
+Each participant names modules (warned about if they do not exist) or, marked
+`(boundary)`, something outside the workspace. A protocol shows on the pages of
+every module that takes part in it.
 
 A state model is a state machine whose invariants `npm run models` checks on
 random runs; it names an invariant `invariant`. Tests also replay random runs of

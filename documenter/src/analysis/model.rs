@@ -118,6 +118,36 @@ pub(crate) struct Spec {
     pub(super) source: String,
     /// The paths of the workspace's specs it imports.
     pub(super) imports: Vec<String>,
+    /// A state model's participants, which make it a protocol between them;
+    /// without any it is a state machine of the module it is beside.
+    pub(super) participants: Vec<Participant>,
+    /// The messages a protocol's participants exchange, as written.
+    pub(super) messages: Vec<String>,
+}
+
+/// One side of a protocol: modules of the workspace, or something outside it
+/// (the boundary), such as the user, a file, or another process.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Participant {
+    pub(super) role: String,
+    /// The modules that play the role; none for the boundary.
+    pub(super) modules: Vec<String>,
+    /// What the role is, outside the workspace; none for modules.
+    pub(super) boundary: Option<String>,
+}
+
+impl Participant {
+    pub(crate) fn role(&self) -> &str {
+        &self.role
+    }
+
+    pub(crate) fn modules(&self) -> &[String] {
+        &self.modules
+    }
+
+    pub(crate) fn boundary(&self) -> Option<&str> {
+        self.boundary.as_deref()
+    }
 }
 
 impl Spec {
@@ -131,6 +161,14 @@ impl Spec {
 
     pub(crate) fn imports(&self) -> &[String] {
         &self.imports
+    }
+
+    pub(crate) fn participants(&self) -> &[Participant] {
+        &self.participants
+    }
+
+    pub(crate) fn messages(&self) -> &[String] {
+        &self.messages
     }
 }
 
