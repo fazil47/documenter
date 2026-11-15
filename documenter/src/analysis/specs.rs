@@ -88,11 +88,7 @@ fn specs(root: &Path, folder: &Path, extension: &str) -> Vec<Spec> {
                 .collect::<Vec<_>>()
                 .join("\n");
             Some(Spec {
-                path: path
-                    .strip_prefix(root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .into_owned(),
+                path: super::relative_path(root, &path),
                 summary: summary(&prose),
                 imports: Vec::new(),
                 participants,

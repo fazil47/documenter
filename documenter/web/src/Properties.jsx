@@ -105,72 +105,64 @@ function ModuleLink({ id, onSelect }) {
   );
 }
 
-// The module that most nearly contains `id`: its parent, or, where a folder has
-// no module of its own, the nearest ancestor that has one. Null for a top-level module.
-function containerOf(id, ids) {
-  const parts = id.split("::");
-  for (let length = parts.length - 1; length > 0; length -= 1) {
-    const ancestor = parts.slice(0, length).join("::");
-    if (ids.has(ancestor)) return ancestor;
+// The files of `modules`: each one's own file and its test files, as an
+// explorer's tree of folders, each file opening in the source view.
+function fileTree(modules) {
+  const root = { folders: new Map(), files: new Map() };
+  for (const module of modules) {
+    const files = module.tests.map((test) => test.file).filter(Boolean)
+      .map((file) => [file, routes.code(module.id, { file })]);
+    if (module.path) files.unshift([module.path, routes.code(module.id)]);
+    for (const [path, href] of files) {
+      const parts = path.split("/");
+      let folder = root;
+      for (const name of parts.slice(0, -1)) {
+        if (!folder.folders.has(name)) folder.folders.set(name, { folders: new Map(), files: new Map() });
+        folder = folder.folders.get(name);
+      }
+      folder.files.set(parts.at(-1), href);
+    }
   }
-  return null;
+  return root;
 }
 
-// The module's source file, its test files, and its submodules' in turn, each
-// opening in the source view. A submodule's name selects it.
-function ModuleFiles({ module, modules, onSelect, open = false }) {
-  const ids = new Set(modules.map((other) => other.id));
-  const children = modules.filter((other) => containerOf(other.id, ids) === module.id);
-  const testFiles = [...new Set(module.tests.map((test) => test.file).filter(Boolean))];
-  return (
-    <details className="file-tree" open={open}>
-      <summary>
-        <button type="button" className="link-button" onClick={(event) => { event.preventDefault(); onSelect(module.id); }}>
-          {module.name}
-        </button>
-      </summary>
-      <ul>
-        {module.file_backed && <li><a className="file-link" href={routes.code(module.id)}>source</a></li>}
-        {testFiles.map((file) => (
-          <li key={file}><a className="file-link" href={routes.code(module.id, { file })} title={file}>{file.split("/").pop()}</a></li>
-        ))}
-        {children.map((child) => (
-          <li key={child.id}><ModuleFiles module={child} modules={modules} onSelect={onSelect} /></li>
-        ))}
-      </ul>
-    </details>
-  );
-}
+const byName = ([left], [right]) => left.localeCompare(right);
 
-// The module's tests, linking to each where it is: in its own test file, or in the module's source.
-function Tests({ module }) {
-  if (module.tests.length === 0) return <p className="empty-copy">No tests.</p>;
+// A folder's folders, then its files, each by name. A folder holding nothing
+// but one folder shows as one row with it, like `documenter/src/`.
+function FileTree({ folder }) {
   return (
-    <ul className="test-list">
-      {module.tests.map((test) => {
-        const label = (
-          <>
-            <span className="test-name">{test.name}</span>
-            {test.property && <span className="badge">property</span>}
-            {test.summary && <span className="test-summary">{test.summary}</span>}
-          </>
-        );
+    <ul className="file-tree">
+      {[...folder.folders].sort(byName).map(([name, inner]) => {
+        while (inner.files.size === 0 && inner.folders.size === 1) {
+          const [[only, next]] = inner.folders;
+          name = `${name}/${only}`;
+          inner = next;
+        }
         return (
-          <li key={`${test.name}:${test.file ?? ""}:${test.line}`}>
-            {/* Tests in a file of their own (JavaScript) open that file, and say where it is. */}
-            {test.file
-              ? (
-                <a href={routes.code(module.id, { file: test.file, line: test.line - 1, character: 0 })}>
-                  {label}<span className="test-summary">{test.file}:{test.line}</span>
-                </a>
-              )
-              : module.file_backed
-                ? <a href={routes.code(module.id, { line: test.line - 1, character: 0 })}>{label}</a>
-                : <div>{label}</div>}
+          <li key={name}>
+            <details open>
+              <summary>{name}/</summary>
+              <FileTree folder={inner} />
+            </details>
           </li>
         );
       })}
+      {[...folder.files].sort(byName).map(([name, href]) => (
+        <li key={name}><a className="file-link" href={href}>{name}</a></li>
+      ))}
     </ul>
+  );
+}
+
+function Files({ modules }) {
+  const tree = fileTree(modules);
+  return (
+    <Section title="Files">
+      {tree.folders.size + tree.files.size > 0
+        ? <FileTree folder={tree} />
+        : <p className="empty-copy">No files of its own.</p>}
+    </Section>
   );
 }
 
@@ -217,15 +209,6 @@ function Spec({ spec, model, onSelect, open = false }) {
   );
 }
 
-function Specs({ specs, empty, model = false, onSelect }) {
-  if (specs.length === 0) return <p className="empty-copy">{empty}</p>;
-  return (
-    <ul className="spec-list">
-      {specs.map((spec) => <li key={spec.path}><Spec spec={spec} model={model} onSelect={onSelect} /></li>)}
-    </ul>
-  );
-}
-
 function Section({ title, action, children }) {
   return (
     <section className="properties-section">
@@ -264,35 +247,27 @@ function Notes({ subject, notes }) {
 }
 
 // A crate or package as a whole: its modules' files and its own notes.
-function GroupProperties({ name, workspace, notes, onSelect }) {
+function GroupProperties({ name, workspace, notes }) {
   const members = workspace.modules.filter((module) => module.crate_name === name);
-  // The modules no other module contains: a crate's root, or a package's top-level modules.
-  const ids = new Set(workspace.modules.map((module) => module.id));
-  const tops = members.filter((module) => containerOf(module.id, ids) === null);
   return (
     <>
       <header className="properties-heading">
         <div className="eyebrow">{members[0]?.language === "rust" ? "Crate" : "Package"}</div>
         <h2>{name}</h2>
       </header>
-      <Section title="Files">
-        {tops.map((module) => <ModuleFiles key={module.id} module={module} modules={workspace.modules} onSelect={onSelect} open={tops.length === 1} />)}
-      </Section>
+      <Files modules={members} />
       <Notes subject={name} notes={notes} />
     </>
   );
 }
 
-function ModuleProperties({ module, workspace, notes, onSelect }) {
-  // Protocols modelled elsewhere that name this module as a participant.
-  const protocols = workspace.modules
-    .filter((other) => other.id !== module.id)
-    .flatMap((other) => other.state_models)
-    .filter((spec) => spec.participants.some((participant) => participant.modules.includes(module.id)));
+// A module: its documentation, its and its submodules' files, and its notes.
+function ModuleProperties({ module, workspace, notes }) {
+  const members = workspace.modules.filter((other) => other.id === module.id || other.id.startsWith(`${module.id}::`));
   return (
     <>
       <header className="properties-heading">
-        <div className="eyebrow">{module.file_backed ? "Module" : "Inline module"}</div>
+        <div className="eyebrow">{module.path ? "Module" : "Inline module"}</div>
         <h2>{module.id}</h2>
       </header>
       <Section title="Documentation">
@@ -300,24 +275,8 @@ function ModuleProperties({ module, workspace, notes, onSelect }) {
           ? <Markdown module={module.id}>{module.docs}</Markdown>
           : <p className="empty-copy">No module documentation.</p>}
       </Section>
-      <Section title="Files">
-        <ModuleFiles module={module} modules={workspace.modules} onSelect={onSelect} open />
-      </Section>
+      <Files modules={members} />
       <Notes subject={module.id} notes={notes} />
-      <Section title="Tests">
-        <Tests module={module} />
-      </Section>
-      <Section title="State models">
-        <Specs specs={module.state_models} empty="No Quint or TLA+ state model." model onSelect={onSelect} />
-      </Section>
-      {protocols.length > 0 && (
-        <Section title="Takes part in">
-          <Specs specs={protocols} empty="" model onSelect={onSelect} />
-        </Section>
-      )}
-      <Section title="Oracles">
-        <Specs specs={module.oracles} empty="No Lean oracle." onSelect={onSelect} />
-      </Section>
     </>
   );
 }
@@ -383,9 +342,9 @@ export default function Properties({ moduleId, group, element, workspace, notes,
     <aside className="properties" aria-label="Properties">
       <button className="properties-close" type="button" aria-label="Close" onClick={onClose}>×</button>
       {group
-        ? <GroupProperties key={group} name={group} workspace={workspace} notes={notes} onSelect={onSelect} />
+        ? <GroupProperties key={group} name={group} workspace={workspace} notes={notes} />
         : module
-          ? <ModuleProperties key={module.id} module={module} workspace={workspace} notes={notes} onSelect={onSelect} />
+          ? <ModuleProperties key={module.id} module={module} workspace={workspace} notes={notes} />
           : <BehaviourProperties element={element} workspace={workspace} elements={elements} onSelect={onSelect} onSelectElement={onSelectElement} />}
     </aside>
   );

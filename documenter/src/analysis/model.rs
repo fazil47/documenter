@@ -34,8 +34,12 @@ pub(super) struct Module {
     pub(super) tests: Vec<Test>,
     pub(super) state_models: Vec<Spec>,
     pub(super) oracles: Vec<Spec>,
-    #[serde(rename = "file_backed", serialize_with = "serialize_is_some")]
+    /// Its own file, absent for an inline module.
+    #[serde(skip)]
     pub(super) source_path: Option<PathBuf>,
+    /// Its own file relative to the workspace root, with `/` separators, for
+    /// the page. Set once the root is known.
+    pub(super) path: Option<String>,
 }
 
 /// An item a module makes visible outside itself, such as `pub(crate) fn load`.
@@ -187,11 +191,4 @@ pub(super) fn summary(docs: &str) -> String {
         .take_while(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-fn serialize_is_some<S: serde::Serializer>(
-    value: &Option<PathBuf>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.serialize_bool(value.is_some())
 }

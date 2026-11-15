@@ -42,7 +42,7 @@ function DrawingDialog({ onClose, onCreate, busy, error }) {
 // A note: Markdown with embedded drawings, edited in Source mode with the
 // source pages' editor (Helix included), or read in Preview mode. `NoteSync`
 // holds the note and saves and reloads it.
-export default function NotePage({ moduleId, filename, workspaceRevision }) {
+export default function NotePage({ moduleId, filename, folder, workspaceRevision }) {
   const [mode, setMode] = useState("preview");
   const [drawingDialog, setDrawingDialog] = useState(false);
   const [drawingBusy, setDrawingBusy] = useState(false);
@@ -191,7 +191,7 @@ export default function NotePage({ moduleId, filename, workspaceRevision }) {
   return (
     <main className="editor-page">
       <header className="topbar editor-toolbar">
-        <a className="brand" href={routes.graph()}>documenter</a>
+        <a className="brand" href={routes.graph()}>{folder}</a>
         <a className="back-link" href={routes.graph({ focus: moduleId })}>← {moduleId}</a>
         <div className="mode-toggle" aria-label="note mode">
           <button className={mode === "source" ? "active" : ""} type="button" onClick={() => setMode("source")}>Source</button>

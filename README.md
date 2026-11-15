@@ -128,20 +128,22 @@ would be drawn module to module, across the boxes. Source pages edit JavaScript
 and TypeScript too, with the same Helix navigation and syntax-aware commands as
 Rust.
 
-Clicking a module in the graph focuses it: everything but the module and what it
-depends on fades, and a sidebar on the right shows its documentation, its files
-(its source, its test files, and its submodules' files, in a tree, each opening
-in the source view), its notes, tests, state models, the protocols it takes part
-in, and its oracles; an element of the Behaviour view shows its specification. Clicking a crate's or
-package's box focuses it as a whole, with its modules' files and its own notes.
+Every page's top bar starts with the workspace folder's name, as editors show a
+project's, linking back to the graph. Clicking a module in the graph focuses it:
+everything but the module and what it depends on fades, and a sidebar on the
+right shows its documentation, its files (its own and its submodules' source and
+test files, in a folder tree like an editor's explorer, each opening in the
+source view), and its notes; an element
+of the Behaviour view shows its specification. Clicking a crate's or package's
+box focuses it as a whole, with all its modules' files and its own notes.
 The camera stays where it is; **Fit** shows the whole graph, and search brings
 the module it finds into view. Escape, the sidebar's close button, clicking the
 background, or the browser's back button leave focus. Dragging with the right
-button pans anywhere, and dragging a box with the left button moves it with its
-modules. The **Behaviour** view maps what works together: state
-machines, protocols, computations (Lean oracles), the modules a protocol names,
-and what is outside the workspace (the user, a file, another process), and
-nothing else. Each protocol links to its participants, labelled by role. The
+button pans anywhere; the left button never pans, and drags a module, or a box
+with its modules. The wheel or trackpad zooms. The **Behaviour** view maps
+what works together: state machines, protocols, computations (Lean oracles),
+the modules a protocol names, and what is outside the workspace (the user, a
+file, another process), and nothing else. Each protocol links to its participants, labelled by role. The
 other lines are worked out from the module graph: one element uses another when
 its module reaches the other's through modules with no element of their own. The
 map is laid out by these links, top down, and what nothing links yet sits apart
@@ -226,10 +228,11 @@ workspace members yet.
 
 ## Tests and specs
 
-A module's sidebar lists its tests, including those in its inline `#[cfg(test)]`
-submodules (a test module in a file of its own is not read) and in `proptest!`
-blocks, which are marked as property tests. Files
-in folders beside a module's submodules specify it, and appear in its sidebar:
+`documenter module` lists a module's tests, including those in its inline
+`#[cfg(test)]` submodules (a test module in a file of its own is not read) and
+in `proptest!` blocks, which are marked as property tests; a JavaScript module's
+test files appear in its sidebar's file tree. Files in folders beside a module's submodules specify it, and appear in
+the Behaviour view rather than the sidebar:
 
 ```text
 src/server.rs
@@ -251,8 +254,8 @@ them rather than one module's state machine. After its summary paragraph:
 ```
 
 Each participant names modules (warned about if they do not exist) or, marked
-`(boundary)`, something outside the workspace. A protocol shows on the pages of
-every module that takes part in it.
+`(boundary)`, something outside the workspace. The Behaviour view links a
+protocol to every module that takes part in it.
 
 A state model is a state machine whose invariants `npm run models` checks on
 random runs; it names an invariant `invariant`. Tests also replay random runs of
@@ -267,6 +270,6 @@ every delay and failure (`SIMULATION_SEEDS=2000` runs more), and `npm test` runs
 the page's `NoteSync` with fast-check's scheduler deciding the order of every request and
 reply. An oracle defines in Lean what a module's results mean, with proofs about
 them; `lakefile.toml` at the root builds them, and property tests compare the
-code, Rust and JavaScript, with them. A focused module's sidebar lists each oracle with the
-oracles it imports. Each
+code, Rust and JavaScript, with them. Each oracle shows in the Behaviour view
+as a computation, with the oracles it imports. Each
 file's leading comment is its summary.

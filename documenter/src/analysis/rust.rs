@@ -191,6 +191,7 @@ impl<'a> ContextState<'a> {
                 state_models: Vec::new(),
                 oracles: Vec::new(),
                 source_path: Some(file_path.to_path_buf()),
+                path: None,
             },
         );
     }
@@ -214,6 +215,7 @@ impl<'a> ContextState<'a> {
             state_models: Vec::new(),
             oracles: Vec::new(),
             source_path: None,
+            path: None,
         });
     }
 

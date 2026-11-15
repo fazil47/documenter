@@ -119,7 +119,7 @@ function LanguageServer({ moduleId, testFile, lookups }) {
 }
 
 // The source of module `moduleId`, or `testFile` if it is one of the module's test files.
-export default function CodePage({ moduleId, testFile, workspaceRevision }) {
+export default function CodePage({ moduleId, testFile, folder, workspaceRevision }) {
   const [source, setSource] = useState(null);
   const [file, setFile] = useState(null);
   const [generation, setGeneration] = useState(0);
@@ -388,7 +388,7 @@ export default function CodePage({ moduleId, testFile, workspaceRevision }) {
   return (
     <main className="code-page">
       <header className="topbar editor-toolbar">
-        <a className="brand" href={routes.graph()} onClick={() => rememberInHistory({ helixNewer: false })}>documenter</a>
+        <a className="brand" href={routes.graph()} onClick={() => rememberInHistory({ helixNewer: false })}>{folder}</a>
         <a className="back-link" href={routes.graph({ focus: moduleId })} onClick={() => rememberInHistory({ helixNewer: false })}>← {moduleId}</a>
         <button className={helixEnabled ? "toggle active" : "toggle"} type="button" aria-pressed={helixEnabled} onClick={toggleHelix}>Helix</button>
         <button className="primary" type="button" onClick={save} disabled={!dirty || !editing}>Save</button>

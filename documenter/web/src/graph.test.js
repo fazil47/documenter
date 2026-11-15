@@ -110,7 +110,7 @@ function module(id, folded) {
     id,
     name: id.split("::").at(-1),
     crate_name: id.split("::")[0],
-    file_backed: true,
+    path: `${id}.rs`,
     folded,
   };
 }
@@ -126,7 +126,7 @@ describe("behaviourElements", () => {
     crate_name: id.split("::")[0],
     name: id.split("::").at(-1),
     language: "rust",
-    file_backed: true,
+    path: `${id}.rs`,
     state_models: specs.state_models ?? [],
     oracles: specs.oracles ?? [],
   });

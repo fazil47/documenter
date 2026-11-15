@@ -72,6 +72,10 @@ impl Workspace {
         analysis.warnings.extend(warnings);
         for module in &mut analysis.modules {
             module.folded = module.id.contains("::") && settings.folds(&module.name);
+            module.path = module
+                .source_path
+                .as_deref()
+                .map(|path| relative_path(&root, path));
         }
         let spec_warnings = specs::attach(&root, &mut analysis.modules);
         analysis.warnings.extend(spec_warnings);
@@ -285,6 +289,15 @@ impl Workspace {
     }
 }
 
+/// `path` relative to `root`, with `/` separators, as the page and the CLI
+/// show it; a path outside the root stays as it is.
+pub(crate) fn relative_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -342,6 +355,7 @@ mod tests {
                             state_models: Vec::new(),
                             oracles: Vec::new(),
                             source_path: None,
+                            path: None,
                         })
                         .collect(),
                     edges: edges.into_iter().collect(),
@@ -457,6 +471,8 @@ mod tests {
                 .ends_with("src/engine.rs")
         );
         assert!(inline.source_path.is_none());
+        assert_eq!(engine.path.as_deref(), Some("src/engine.rs"));
+        assert!(inline.path.is_none());
     }
 
     #[test]

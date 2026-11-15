@@ -265,6 +265,7 @@ fn analyze_package(root: &Path, package: &Path, name: &str, analysis: &mut Analy
                 state_models: Vec::new(),
                 oracles: Vec::new(),
                 source_path: Some(file.clone()),
+                path: None,
             },
         );
     }
@@ -613,11 +614,7 @@ fn exports(program: &Program) -> Vec<ApiItem> {
 fn find_tests(program: &Program, root: &Path, file: &Path) -> Vec<Test> {
     let mut finder = TestFinder {
         source: program.source_text,
-        file: file
-            .strip_prefix(root)
-            .unwrap_or(file)
-            .to_string_lossy()
-            .into_owned(),
+        file: super::relative_path(root, file),
         describes: Vec::new(),
         tests: Vec::new(),
     };

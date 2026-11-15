@@ -2,7 +2,7 @@
 //! a terminal: by people, or by coding agents that cannot use the web view.
 
 use std::fmt::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 
@@ -229,15 +229,8 @@ fn path(workspace: &Workspace, from: &str, to: &str) -> String {
 fn file(workspace: &Workspace, id: &str) -> String {
     workspace.source_path(id).map_or_else(
         || "inline".to_owned(),
-        |path| relative(workspace.root(), path),
+        |path| crate::analysis::relative_path(workspace.root(), path),
     )
-}
-
-fn relative(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .display()
-        .to_string()
 }
 
 fn list(out: &mut String, label: &str, ids: &[&str]) {

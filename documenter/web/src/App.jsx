@@ -35,6 +35,8 @@ function route() {
 export default function App() {
   const [workspace, setWorkspace] = useState(null);
   const [notes, setNotes] = useState({});
+  // The workspace's folder name, shown where editors show a project's.
+  const [folder, setFolder] = useState("");
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
 
@@ -43,6 +45,7 @@ export default function App() {
       const response = await api("/api/workspace");
       setWorkspace(response.workspace);
       setNotes(response.notes);
+      setFolder(response.folder);
       setRevision(response.revision);
       setError("");
     } catch (reason) {
@@ -69,7 +72,7 @@ export default function App() {
   }
 
   const current = route();
-  if (current.name === "graph") return <GraphPage workspace={workspace} notes={notes} />;
+  if (current.name === "graph") return <GraphPage workspace={workspace} notes={notes} folder={folder} />;
   if (current.name === "note") {
     return (
       <Suspense fallback={<main className="centered-state"><p>Loading note…</p></main>}>
@@ -77,6 +80,7 @@ export default function App() {
           key={`${current.module}/${current.file}`}
           moduleId={current.module}
           filename={current.file}
+          folder={folder}
           workspaceRevision={revision}
         />
       </Suspense>
@@ -85,14 +89,14 @@ export default function App() {
   if (current.name === "code") {
     return (
       <Suspense fallback={<main className="centered-state"><p>Loading code editor…</p></main>}>
-        <CodePage moduleId={current.module} testFile={current.file} workspaceRevision={revision} />
+        <CodePage moduleId={current.module} testFile={current.file} folder={folder} workspaceRevision={revision} />
       </Suspense>
     );
   }
   if (current.name === "drawing") {
     return (
       <Suspense fallback={<main className="centered-state"><p>Loading drawing editor…</p></main>}>
-        <DrawingPage moduleId={current.module} filename={current.file} workspaceRevision={revision} />
+        <DrawingPage moduleId={current.module} filename={current.file} folder={folder} workspaceRevision={revision} />
       </Suspense>
     );
   }

@@ -227,7 +227,7 @@ function graphStyle() {
 // The module graph, or the behaviour map. Clicking a node focuses it: everything
 // but it and what it depends on (in the behaviour map, what it is connected to)
 // fades, and the properties sidebar shows what it is. The camera stays put.
-export default function GraphPage({ workspace, notes }) {
+export default function GraphPage({ workspace, notes, folder }) {
   const containerRef = useRef(null);
   const graphRef = useRef(null);
   // Each box's label overlay (a crate's, a package's, or the behaviour map's
@@ -305,6 +305,8 @@ export default function GraphPage({ workspace, notes }) {
       minZoom: 0.15,
       maxZoom: 3,
       wheelSensitivity: 0.18,
+      // A left drag on the background neither pans (below) nor selects.
+      boxSelectionEnabled: false,
       style: graphStyle(),
       layout: { name: "preset" },
     });
@@ -314,14 +316,17 @@ export default function GraphPage({ workspace, notes }) {
     graph.on("tap", (event) => {
       if (event.target === graph) focusOn(null);
     });
-    // Dragging with the right button pans, wherever it starts, so a box that
-    // fills the view can still be dragged by the left button.
+    // Dragging with the right button pans, wherever it starts; the left
+    // button only moves nodes and boxes, so a box that fills the view can
+    // still be dragged. Cytoscape's own panning is off only while the left
+    // button is down, since its wheel and trackpad zoom need it on.
     const container = containerRef.current;
     let panFrom = null;
     // Whether the last right-button press panned, so its context menu, which
     // some systems open on release, wherever that is, stays closed.
     let panned = false;
     const pressed = (event) => {
+      if (event.button === 0) graph.userPanningEnabled(false);
       if (event.button !== 2) return;
       panFrom = { x: event.clientX, y: event.clientY };
       panned = false;
@@ -338,8 +343,11 @@ export default function GraphPage({ workspace, notes }) {
       panned = true;
     };
     const released = (event) => {
+      if (event.button === 0) graph.userPanningEnabled(true);
       if (event.button === 2) panFrom = null;
     };
+    // A release outside the window never arrives; leaving it ends the press.
+    const left = () => graph.userPanningEnabled(true);
     const noMenu = (event) => {
       if (panned || container.contains(event.target)) event.preventDefault();
       panned = false;
@@ -347,6 +355,7 @@ export default function GraphPage({ workspace, notes }) {
     container.addEventListener("mousedown", pressed);
     window.addEventListener("mousemove", moved);
     window.addEventListener("mouseup", released);
+    window.addEventListener("blur", left);
     window.addEventListener("contextmenu", noMenu);
     // Keeps the box labels above their boxes while panning, zooming, and animating.
     graph.on("render", () => {
@@ -380,6 +389,7 @@ export default function GraphPage({ workspace, notes }) {
       container.removeEventListener("mousedown", pressed);
       window.removeEventListener("mousemove", moved);
       window.removeEventListener("mouseup", released);
+      window.removeEventListener("blur", left);
       window.removeEventListener("contextmenu", noMenu);
       scheme.removeEventListener("change", restyle);
       graphRef.current = null;
@@ -441,7 +451,7 @@ export default function GraphPage({ workspace, notes }) {
   return (
     <main className="graph-page">
       <header className="topbar graph-toolbar">
-        <a className="brand" href={routes.graph()}>documenter</a>
+        <a className="brand" href={routes.graph()}>{folder}</a>
         <div className="mode-toggle" role="group" aria-label="Map">
           <button className={view === "modules" ? "active" : ""} type="button" onClick={() => showView("modules")}>Modules</button>
           <button className={view === "behaviour" ? "active" : ""} type="button" onClick={() => showView("behaviour")}>Behaviour</button>

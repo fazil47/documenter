@@ -33,7 +33,7 @@ use self::language_server::{LanguageServers, NavigationError, NavigationKind, Se
 use self::settings::{Settings, Store as SettingsStore};
 use self::storage::{ReplaceError, Storage, atomic_write, content_revision};
 use self::watch::{Change, WorkspaceWatcher};
-use crate::analysis::Workspace;
+use crate::analysis::{Workspace, relative_path};
 use crate::drawing::{
     create_empty_drawing_svg, extract_scene_from_svg, has_embedded_scene,
     has_opaque_white_background, merge_export_svg_with_scene,
@@ -347,6 +347,9 @@ struct DrawingQuery {
 #[derive(Serialize)]
 struct WorkspaceResponse {
     revision: u64,
+    /// The root directory's name, which the page shows as editors show a
+    /// project's folder; the whole root if it has none, such as `/`.
+    folder: String,
     workspace: Workspace,
     /// Each module's notes, by module id.
     notes: std::collections::BTreeMap<String, Vec<Note>>,
@@ -361,9 +364,18 @@ async fn get_workspace(
     let (revision, workspace) = (model.revision, model.workspace.clone());
     drop(model);
     // Notes are read from disk, so not under the model lock.
-    let notes = state.notes.notes(workspace.note_subjects().into_iter().map(str::to_owned));
+    let notes = state
+        .notes
+        .notes(workspace.note_subjects().into_iter().map(str::to_owned));
+    let folder = state
+        .root
+        .file_name()
+        .unwrap_or(state.root.as_os_str())
+        .to_string_lossy()
+        .into_owned();
     Ok(Json(WorkspaceResponse {
         revision,
+        folder,
         workspace,
         notes,
     }))
@@ -517,7 +529,7 @@ async fn get_source(
     let content = std::fs::read_to_string(&path)
         .map_err(|error| ApiError::io("reading source file", error))?;
     Ok(Json(SourceResponse {
-        path: display_path(&state.root, &path),
+        path: relative_path(&state.root, &path),
         revision: content_revision(&content),
         content,
     }))
@@ -547,7 +559,7 @@ async fn put_source(
         .await
         .map_err(|error| ApiError::internal("refreshing workspace", error))?;
     Ok(Json(SourceResponse {
-        path: display_path(&state.root, &path),
+        path: relative_path(&state.root, &path),
         revision: content_revision(&body.content),
         content: body.content,
     }))
@@ -667,7 +679,7 @@ async fn navigate(
                     (Some(module.to_owned()), file.map(str::to_owned))
                 });
             LocationResponse {
-                path: display_path(&state.root, &location.path),
+                path: relative_path(&state.root, &location.path),
                 module,
                 file,
                 line: location.start.0,
@@ -822,13 +834,6 @@ async fn source_path(state: &AppState, module: &str, file: Option<&str>) -> ApiR
         None => model.workspace.source_path(module).map(Path::to_path_buf),
     }
     .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "source file not found"))
-}
-
-fn display_path(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/")
 }
 
 fn validate_title(title: &str) -> ApiResult<String> {
@@ -1340,6 +1345,33 @@ mod tests {
         .await;
         assert_eq!(saved.0, StatusCode::CONFLICT);
         assert_eq!(fs::read_to_string(&source).unwrap(), "pub struct Engine;\n");
+    }
+
+    #[tokio::test]
+    async fn sends_the_folder_name_and_each_modules_file() {
+        let project = sample_project();
+        let app = test_router(project.path());
+        let workspace = json_request(
+            &app,
+            "GET",
+            "/api/workspace?token=test-token",
+            serde_json::Value::Null,
+        )
+        .await;
+        let folder = project.path().canonicalize().unwrap();
+        let folder = folder.file_name().unwrap().to_str().unwrap();
+        assert_eq!(workspace.1["folder"], folder);
+        let path = |id: &str| {
+            workspace.1["workspace"]["modules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|module| module["id"] == id)
+                .unwrap()["path"]
+                .clone()
+        };
+        assert_eq!(path("sample"), "src/lib.rs");
+        assert_eq!(path("sample::engine"), "src/engine.rs");
     }
 
     #[tokio::test]

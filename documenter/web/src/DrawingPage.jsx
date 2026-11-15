@@ -12,7 +12,7 @@ function drawingSnapshot(elements, appState, files) {
   });
 }
 
-export default function DrawingPage({ moduleId, filename, workspaceRevision }) {
+export default function DrawingPage({ moduleId, filename, folder, workspaceRevision }) {
   const [drawing, setDrawing] = useState(null);
   const [editorKey, setEditorKey] = useState(0);
   const [dirty, setDirty] = useState(false);
@@ -163,7 +163,7 @@ export default function DrawingPage({ moduleId, filename, workspaceRevision }) {
   return (
     <main className="drawing-page">
       <header className="topbar editor-toolbar drawing-toolbar">
-        <a className="brand" href={routes.graph()}>documenter</a>
+        <a className="brand" href={routes.graph()}>{folder}</a>
         <a className="back-link" href={back}>← Back</a>
         <strong className="drawing-name">{filename}</strong>
         <button className="primary" type="button" onClick={save} disabled={!dirty}>Save</button>

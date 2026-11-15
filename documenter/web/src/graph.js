@@ -41,7 +41,7 @@ export function graphElements(workspace) {
         ? (module.language === "javascript" ? "package root" : "crate root")
         : module.name,
       parent: boxId(module.crate_name),
-      fileBacked: module.file_backed,
+      fileBacked: Boolean(module.path),
     },
   }));
   const pairs = new Set();
@@ -112,7 +112,7 @@ export function behaviourElements(workspace) {
   for (const module of workspace.modules) {
     if (!participants.has(module.id)) continue;
     const label = module.id === module.crate_name ? (module.language === "javascript" ? "package root" : "crate root") : module.name;
-    nodes.push({ data: { id: module.id, item: module.id, kind: "participant", label, fileBacked: module.file_backed } });
+    nodes.push({ data: { id: module.id, item: module.id, kind: "participant", label, fileBacked: Boolean(module.path) } });
   }
   for (const [id, label] of boundary) nodes.push({ data: { id, item: id, kind: "boundary", label, fileBacked: true } });
   // A participant that names no module would leave a dangling edge.
