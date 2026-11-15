@@ -4,7 +4,8 @@ import elk from "cytoscape-elk";
 
 import { routes } from "./api.js";
 import LanguageIcon from "./LanguageIcon.jsx";
-import { behaviourElements, graphElements, shownModule } from "./graph.js";
+import Properties from "./Properties.jsx";
+import { behaviourElements, boxId, boxName, graphElements, shownModule } from "./graph.js";
 
 cytoscape.use(elk);
 
@@ -61,6 +62,14 @@ function clearFocus(graph) {
   graph.elements().removeClass("faded focus");
 }
 
+// The crate or package `focus` names as a whole: by its box's id, or by a name
+// that is no module's (a package's, coming back from one of its notes).
+function focusedGroup(workspace, focus) {
+  if (!focus) return null;
+  const name = boxName(focus) ?? (workspace.modules.some((module) => module.id === focus) ? null : focus);
+  return workspace.modules.some((module) => module.crate_name === name) ? name : null;
+}
+
 function focusFromUrl() {
   return new URLSearchParams(window.location.search).get("focus");
 }
@@ -70,98 +79,15 @@ function viewFromUrl() {
   return new URLSearchParams(window.location.search).get("view") === "behaviour" ? "behaviour" : "modules";
 }
 
-// The first paragraph of a module's docs.
-function summary(docs) {
-  return (docs || "").trim().split(/\n\s*\n/)[0].replace(/\s+/g, " ").replaceAll("`", "");
-}
-
-// The focus card's width and margins: in focus mode the camera keeps clear of it
-// when the canvas is wide enough.
-const CARD_INSET = 332;
-
-// The viewport that centers `box` right of a `left` inset, zoomed to fit but never
-// past full size, so a small graph is not blown up.
-function centeredView(graph, box, left = 0) {
-  const width = graph.width() - left;
-  const fit = Math.min(1, (width - 2 * PADDING) / (box.x2 - box.x1), (graph.height() - 2 * PADDING) / (box.y2 - box.y1));
+// The viewport that centers the whole graph, zoomed to fit but never past full
+// size, so a small graph is not blown up.
+function fullView(graph) {
+  const box = graph.elements().boundingBox();
+  const fit = Math.min(1, (graph.width() - 2 * PADDING) / (box.x2 - box.x1), (graph.height() - 2 * PADDING) / (box.y2 - box.y1));
   const zoom = Math.max(graph.minZoom(), fit);
   return {
     zoom,
-    pan: { x: left + (width - (box.x1 + box.x2) * zoom) / 2, y: (graph.height() - (box.y1 + box.y2) * zoom) / 2 },
-  };
-}
-
-const fullView = (graph) => centeredView(graph, graph.elements().boundingBox());
-
-// What the focus card shows for an element of the behaviour map: a machine, a
-// protocol, a computation or something outside the workspace, each with links
-// to the modules it concerns; a module's card is `moduleCard`'s.
-function behaviourCard(element, workspace, elements, oracles) {
-  if (!element) return null;
-  const owner = workspace.modules.find((module) => module.id === element.module);
-  const spec = owner && [...owner.state_models, ...owner.oracles].find((candidate) => candidate.path === element.path);
-  const moduleLink = (id) => ({ key: id, text: id, href: routes.module(id) });
-  if (element.kind === "machine") {
-    return {
-      title: element.label.split("\n")[0],
-      summary: spec?.summary || "No summary.",
-      label: "State machine of",
-      links: [moduleLink(element.module)],
-      inspect: `${routes.module(element.module)}#state-model`,
-    };
-  }
-  if (element.kind === "protocol") {
-    const outside = spec.participants.filter((participant) => participant.boundary !== null);
-    return {
-      title: element.label,
-      summary: spec.summary || "No summary.",
-      detail: outside.length > 0
-        ? `Outside the workspace: ${outside.map((participant) => participant.boundary).join(", ")}.`
-        : "",
-      label: "Between",
-      links: [...new Set(spec.participants.flatMap((participant) => participant.modules))].map(moduleLink),
-      inspect: `${routes.module(element.module)}#state-model`,
-    };
-  }
-  if (element.kind === "computation") {
-    return {
-      title: element.label,
-      summary: spec?.summary || "No summary.",
-      label: "Lean oracle of",
-      links: [moduleLink(element.module)],
-      inspect: `${routes.module(element.module)}#oracles`,
-    };
-  }
-  if (element.kind === "boundary") {
-    const protocols = elements.filter((other) => other.data.target === element.id).map((other) => other.data.source);
-    return {
-      title: element.label,
-      summary: "Outside the workspace: the code does not control it, so the protocols it takes part in depend on it.",
-      label: "In",
-      links: protocols.map((id) => ({
-        key: id,
-        text: elements.find((other) => other.data.id === id)?.data.label ?? id,
-        href: routes.graph({ view: "behaviour", focus: id }),
-      })),
-    };
-  }
-  return moduleCard(workspace.modules.find((module) => module.id === element.id), oracles);
-}
-
-// What the focus card shows for a module: its docs and links to its oracles,
-// and those of modules folded into it, on their modules' pages.
-function moduleCard(module, oracles) {
-  if (!module) return null;
-  return {
-    title: module.id === module.crate_name ? module.id : module.name,
-    summary: summary(module.docs) || "No module documentation.",
-    label: "Oracles:",
-    links: oracles.filter((oracle) => oracle.shown === module.id).map((oracle) => ({
-      key: oracle.path,
-      text: oracle.path.split("/").pop(),
-      href: `${routes.module(oracle.owner)}#oracles`,
-    })),
-    inspect: routes.module(module.id),
+    pan: { x: (graph.width() - (box.x1 + box.x2) * zoom) / 2, y: (graph.height() - (box.y1 + box.y2) * zoom) / 2 },
   };
 }
 
@@ -218,8 +144,6 @@ function graphStyle() {
         "background-opacity": 0.72,
         "border-color": color("--border-strong"),
         "border-width": 1,
-        // Not grabbable: pressing inside a box pans, as on the background.
-        events: "no",
       },
     },
     {
@@ -229,9 +153,8 @@ function graphStyle() {
         "line-color": color("--border-hover"),
         "target-arrow-color": color("--text-faint"),
         "target-arrow-shape": "triangle",
-        "curve-style": "taxi",
-        "taxi-direction": "rightward",
-        "taxi-turn": 24,
+        // Each edge its own curve, so edges from or to one node stay apart.
+        "curve-style": "bezier",
         opacity: 0.72,
       },
     },
@@ -259,7 +182,7 @@ function graphStyle() {
     },
     {
       selector: "edge[?uses]",
-      style: { "curve-style": "bezier", "target-arrow-shape": "triangle", "arrow-scale": 0.8 },
+      style: { "target-arrow-shape": "triangle", "arrow-scale": 0.8 },
     },
     {
       selector: "edge[?protocol]",
@@ -267,7 +190,6 @@ function graphStyle() {
         width: 2,
         "line-color": "#c2410c",
         "target-arrow-shape": "none",
-        "curve-style": "bezier",
         // The role by the participant it names, so lines from one protocol do not
         // pile their labels up midway.
         "target-label": "data(label)",
@@ -302,10 +224,10 @@ function graphStyle() {
   ];
 }
 
-// The module graph, or the behaviour map. Clicking a node focuses it: the camera
-// moves to it and what it depends on (in the behaviour map, what it is
-// connected to), everything else fades, and a card shows what it is.
-export default function GraphPage({ workspace }) {
+// The module graph, or the behaviour map. Clicking a node focuses it: everything
+// but it and what it depends on (in the behaviour map, what it is connected to)
+// fades, and the properties sidebar shows what it is. The camera stays put.
+export default function GraphPage({ workspace, notes }) {
   const containerRef = useRef(null);
   const graphRef = useRef(null);
   // Each box's label overlay (a crate's, a package's, or the behaviour map's
@@ -321,17 +243,11 @@ export default function GraphPage({ workspace }) {
     [workspace, view],
   );
   const boxes = useMemo(() => elements.filter((element) => element.data.box).map((element) => element.data), [elements]);
-  // Every oracle, with the module it sits beside and the module node showing that one.
-  const oracles = useMemo(() => workspace.modules.flatMap((module) => module.oracles.map((oracle) => ({
-    ...oracle,
-    owner: module.id,
-    shown: shownModule(workspace, module.id),
-  }))), [workspace]);
-  // A folded module has no node of its own, so its focus goes to the node showing it.
-  const focused = focus && (view === "behaviour" ? focus : shownModule(workspace, focus));
-  const card = view === "behaviour"
-    ? behaviourCard(elements.find((element) => element.data.id === focused)?.data, workspace, elements, oracles)
-    : moduleCard(workspace.modules.find((module) => module.id === focused), oracles);
+  // A crate or package focused as a whole, in the module graph.
+  const group = view === "modules" ? focusedGroup(workspace, focus) : null;
+  // A folded module has no node of its own, so the node showing it is
+  // highlighted; the sidebar still shows the folded module.
+  const focused = focus && (view === "behaviour" ? focus : group ? boxId(group) : shownModule(workspace, focus));
 
   // Focus changes are browser history entries, so back steps out of them.
   const focusOn = useCallback((id) => {
@@ -342,13 +258,20 @@ export default function GraphPage({ workspace }) {
     setFocus(id);
   }, []);
 
-  // A view change is a browser history entry too.
-  function showView(next) {
-    if (next === view) return;
-    window.history.pushState(null, "", routes.graph({ view: next === "behaviour" ? next : "" }));
-    setFocus(null);
+  // A view change is a browser history entry too. `focusing` is what the new
+  // view opens focused on.
+  const showView = useCallback((next, focusing = null) => {
+    if (next === view && !focusing) return;
+    window.history.pushState(null, "", routes.graph({ view: next === "behaviour" ? next : "", focus: focusing ?? "" }));
+    setFocus(focusing);
     setView(next);
-  }
+  }, [view]);
+
+  // Shows a module's properties, in the module graph.
+  const selectModule = useCallback((id) => {
+    if (view === "modules") focusOn(id);
+    else showView("modules", id);
+  }, [view, focusOn, showView]);
 
   useEffect(() => {
     // Links from before the Oracles view was removed name it; forget it.
@@ -386,9 +309,45 @@ export default function GraphPage({ workspace }) {
       layout: { name: "preset" },
     });
     graph.on("tap", "node[item]", (event) => focusOn(event.target.data("item")));
+    // A crate's or package's box focuses it as a whole.
+    graph.on("tap", "node[box][language]", (event) => focusOn(event.target.id()));
     graph.on("tap", (event) => {
       if (event.target === graph) focusOn(null);
     });
+    // Dragging with the right button pans, wherever it starts, so a box that
+    // fills the view can still be dragged by the left button.
+    const container = containerRef.current;
+    let panFrom = null;
+    // Whether the last right-button press panned, so its context menu, which
+    // some systems open on release, wherever that is, stays closed.
+    let panned = false;
+    const pressed = (event) => {
+      if (event.button !== 2) return;
+      panFrom = { x: event.clientX, y: event.clientY };
+      panned = false;
+    };
+    const moved = (event) => {
+      if (!panFrom) return;
+      // The button was let go where no release reached the page.
+      if ((event.buttons & 2) === 0) {
+        panFrom = null;
+        return;
+      }
+      graph.panBy({ x: event.clientX - panFrom.x, y: event.clientY - panFrom.y });
+      panFrom = { x: event.clientX, y: event.clientY };
+      panned = true;
+    };
+    const released = (event) => {
+      if (event.button === 2) panFrom = null;
+    };
+    const noMenu = (event) => {
+      if (panned || container.contains(event.target)) event.preventDefault();
+      panned = false;
+    };
+    container.addEventListener("mousedown", pressed);
+    window.addEventListener("mousemove", moved);
+    window.addEventListener("mouseup", released);
+    window.addEventListener("contextmenu", noMenu);
     // Keeps the box labels above their boxes while panning, zooming, and animating.
     graph.on("render", () => {
       // Hidden while the graph is hidden for its first layout, and faded with their boxes.
@@ -418,6 +377,10 @@ export default function GraphPage({ workspace }) {
     const restyle = () => graph.style(graphStyle());
     scheme.addEventListener("change", restyle);
     return () => {
+      container.removeEventListener("mousedown", pressed);
+      window.removeEventListener("mousemove", moved);
+      window.removeEventListener("mouseup", released);
+      window.removeEventListener("contextmenu", noMenu);
       scheme.removeEventListener("change", restyle);
       graphRef.current = null;
       graph.destroy();
@@ -429,25 +392,22 @@ export default function GraphPage({ workspace }) {
     const graph = graphRef.current;
     // Until a new graph's first layout finishes, focus waits for it.
     if (!graph || readyGraph !== graph) return;
-    // The first focus on a new graph is where the page opens, so it is not animated.
-    const animate = graph.scratch("shown") === true;
+    // A new graph opens showing all of it; focusing later leaves the camera alone.
+    if (graph.scratch("shown") !== true) graph.viewport(fullView(graph));
     graph.scratch("shown", true);
     containerRef.current.style.visibility = "";
     // Shows the box labels, which stay hidden until now (see the render handler).
     graph.emit("render");
     const node = focused ? graph.getElementById(focused) : graph.collection();
-    const kept = view === "behaviour" ? node.closedNeighborhood() : node.union(node.successors());
-    graph.stop(true);
+    // A box keeps its modules, and what they depend on.
+    const own = node.union(node.descendants());
+    const kept = view === "behaviour" ? node.closedNeighborhood() : own.union(own.successors());
     graph.batch(() => {
       clearFocus(graph);
       if (node.empty()) return;
       graph.elements().not(kept.union(kept.nodes().ancestors())).addClass("faded");
       node.addClass("focus");
     });
-    const inset = graph.width() >= 2 * CARD_INSET ? CARD_INSET : 0;
-    const camera = node.empty() ? fullView(graph) : centeredView(graph, kept.nodes().boundingBox(), inset);
-    if (animate) graph.animate(camera, cameraMove);
-    else graph.viewport(camera);
   }, [focused, readyGraph, view]);
 
   function search(event) {
@@ -459,7 +419,10 @@ export default function GraphPage({ workspace }) {
     const match = graphRef.current
       .nodes("[item]")
       .filter((node) => ["item", "label", "module"].some((field) => node.data(field)?.toLowerCase().includes(normalized)))[0];
-    if (match) focusOn(match.data("item"));
+    if (!match) return;
+    focusOn(match.data("item"));
+    // Brought into view without zooming, as focusing does not move the camera.
+    graphRef.current.animate({ center: { eles: match } }, cameraMove);
   }
 
   function resetLayout() {
@@ -492,7 +455,7 @@ export default function GraphPage({ workspace }) {
             placeholder={view === "behaviour" ? "Find a machine, protocol, module…" : "Find a module…"}
           />
         </form>
-        <button type="button" onClick={() => (focus ? focusOn(null) : graphRef.current?.animate(fullView(graphRef.current), cameraMove))}>Fit</button>
+        <button type="button" onClick={() => graphRef.current?.animate(fullView(graphRef.current), cameraMove)}>Fit</button>
         <button type="button" onClick={resetLayout}>Reset layout</button>
       </header>
       {workspace.warnings.length > 0 && (
@@ -514,24 +477,18 @@ export default function GraphPage({ workspace }) {
             {box.label}
           </div>
         ))}
-        {card && (
-          <section className="focus-card">
-            <h2>{card.title}</h2>
-            <p>{card.summary}</p>
-            {card.detail && <p className="focus-detail">{card.detail}</p>}
-            {card.links.length > 0 && (
-              <div className="focus-links">
-                {card.label}{" "}
-                {card.links.map((link, index) => (
-                  <span key={link.key}>
-                    {index > 0 && ", "}
-                    <a href={link.href}>{link.text}</a>
-                  </span>
-                ))}
-              </div>
-            )}
-            {card.inspect && <a className="button" href={card.inspect}>Inspect</a>}
-          </section>
+        {focus && (
+          <Properties
+            moduleId={view === "modules" && !group ? focus : null}
+            group={group}
+            element={view === "behaviour" ? elements.find((element) => element.data.id === focus)?.data : null}
+            workspace={workspace}
+            notes={notes}
+            elements={elements}
+            onSelect={selectModule}
+            onSelectElement={focusOn}
+            onClose={() => focusOn(null)}
+          />
         )}
       </div>
     </main>

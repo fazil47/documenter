@@ -1,11 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 
-import { api, apiUrl, token } from "./api.js";
+import { api, apiUrl, routes, token } from "./api.js";
 import GraphPage from "./GraphPage.jsx";
-import NotePage from "./NotePage.jsx";
-import ModulePage, { NotFound } from "./ModulePage.jsx";
 
 const CodePage = lazy(() => import("./CodePage.jsx"));
+const NotePage = lazy(() => import("./NotePage.jsx"));
 const DrawingPage = lazy(() => import("./DrawingPage.jsx"));
 
 function route() {
@@ -14,8 +13,10 @@ function route() {
     .filter(Boolean)
     .map((segment) => decodeURIComponent(segment));
   if (segments.length === 0) return { name: "graph" };
+  // Modules used to have pages of their own; links to them open the graph on the module.
   if (segments[0] === "modules" && segments.length === 2) {
-    return { name: "module", module: segments[1] };
+    window.history.replaceState(null, "", routes.graph({ focus: segments[1] }));
+    return { name: "graph" };
   }
   if (segments[0] === "code" && segments.length === 2) {
     // `file` opens one of the module's test files instead of its source.
@@ -68,18 +69,17 @@ export default function App() {
   }
 
   const current = route();
-  if (current.name === "graph") return <GraphPage workspace={workspace} />;
-  if (current.name === "module") {
-    return <ModulePage workspace={workspace} notes={notes} moduleId={current.module} />;
-  }
+  if (current.name === "graph") return <GraphPage workspace={workspace} notes={notes} />;
   if (current.name === "note") {
     return (
-      <NotePage
-        key={`${current.module}/${current.file}`}
-        moduleId={current.module}
-        filename={current.file}
-        workspaceRevision={revision}
-      />
+      <Suspense fallback={<main className="centered-state"><p>Loading note…</p></main>}>
+        <NotePage
+          key={`${current.module}/${current.file}`}
+          moduleId={current.module}
+          filename={current.file}
+          workspaceRevision={revision}
+        />
+      </Suspense>
     );
   }
   if (current.name === "code") {
@@ -97,4 +97,13 @@ export default function App() {
     );
   }
   return <NotFound label="Page not found" />;
+}
+
+function NotFound({ label }) {
+  return (
+    <main className="centered-state">
+      <h1>{label}</h1>
+      <a href={routes.graph()}>Return to module graph</a>
+    </main>
+  );
 }

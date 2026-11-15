@@ -361,7 +361,7 @@ async fn get_workspace(
     let (revision, workspace) = (model.revision, model.workspace.clone());
     drop(model);
     // Notes are read from disk, so not under the model lock.
-    let notes = state.notes.notes(workspace.module_ids().map(str::to_owned));
+    let notes = state.notes.notes(workspace.note_subjects().into_iter().map(str::to_owned));
     Ok(Json(WorkspaceResponse {
         revision,
         workspace,
@@ -400,7 +400,7 @@ async fn get_note(
     Query(query): Query<ResourceQuery>,
 ) -> ApiResult<Json<NoteResponse>> {
     state.authorize(&query.token)?;
-    ensure_module(&state, &query.module).await?;
+    ensure_note_subject(&state, &query.module).await?;
     let path = state.notes.note(&query.module, &query.file)?;
     let content = state
         .storage
@@ -428,7 +428,7 @@ async fn put_note(
     Json(body): Json<SaveContent>,
 ) -> ApiResult<Json<NoteResponse>> {
     state.authorize(&query.token)?;
-    ensure_module(&state, &query.module).await?;
+    ensure_note_subject(&state, &query.module).await?;
     let path = state.notes.note(&query.module, &query.file)?;
     save_if_unchanged(&state, &path, &body.content, &body.revision, "note").await?;
     state.bump_revision().await;
@@ -455,7 +455,7 @@ async fn create_note(
 ) -> ApiResult<(StatusCode, Json<NoteResponse>)> {
     state.authorize(&query.token)?;
     let title = validate_title(&body.title)?;
-    ensure_module(&state, &body.module).await?;
+    ensure_note_subject(&state, &body.module).await?;
     let (path, filename) = state
         .notes
         .new_note(&body.module, &body.filename)
@@ -694,7 +694,7 @@ async fn get_drawing(
     Query(query): Query<DrawingQuery>,
 ) -> ApiResult<Json<DrawingResponse>> {
     state.authorize(&query.token)?;
-    ensure_module(&state, &query.module).await?;
+    ensure_note_subject(&state, &query.module).await?;
     let path = state.notes.drawing(&query.module, &query.file)?;
     let svg =
         std::fs::read_to_string(&path).map_err(|error| ApiError::io("reading drawing", error))?;
@@ -723,7 +723,7 @@ async fn put_drawing(
     Json(body): Json<SaveDrawing>,
 ) -> ApiResult<Json<DrawingResponse>> {
     state.authorize(&query.token)?;
-    ensure_module(&state, &query.module).await?;
+    ensure_note_subject(&state, &query.module).await?;
     let path = state.notes.drawing(&query.module, &query.file)?;
     if !body.svg.to_ascii_lowercase().contains("<svg") {
         return Err(ApiError::new(
@@ -771,7 +771,7 @@ async fn create_drawing(
 ) -> ApiResult<(StatusCode, Json<NewDrawingResponse>)> {
     state.authorize(&query.token)?;
     let display_name = validate_title(&body.name)?;
-    ensure_module(&state, &body.module).await?;
+    ensure_note_subject(&state, &body.module).await?;
     state.notes.note(&body.module, &body.document)?;
     let (path, filename) = state
         .notes
@@ -798,15 +798,16 @@ async fn get_drawing_file(
     Query(query): Query<DrawingQuery>,
 ) -> ApiResult<Response> {
     state.authorize(&query.token)?;
-    ensure_module(&state, &query.module).await?;
+    ensure_note_subject(&state, &query.module).await?;
     let path = state.notes.drawing(&query.module, &query.file)?;
     let bytes = std::fs::read(path).map_err(|error| ApiError::io("reading drawing", error))?;
     Ok(([(header::CONTENT_TYPE, "image/svg+xml")], bytes).into_response())
 }
 
-async fn ensure_module(state: &AppState, module: &str) -> ApiResult<()> {
+/// Whether notes can be about `module`: a module, or a crate or package as a whole.
+async fn ensure_note_subject(state: &AppState, module: &str) -> ApiResult<()> {
     let model = state.model.read().await;
-    if model.workspace.module_ids().any(|id| id == module) {
+    if model.workspace.note_subjects().contains(&module) {
         Ok(())
     } else {
         Err(ApiError::new(StatusCode::NOT_FOUND, "module not found"))
@@ -1339,6 +1340,40 @@ mod tests {
         .await;
         assert_eq!(saved.0, StatusCode::CONFLICT);
         assert_eq!(fs::read_to_string(&source).unwrap(), "pub struct Engine;\n");
+    }
+
+    #[tokio::test]
+    async fn keeps_notes_about_a_whole_package() {
+        let project = sample_project();
+        fs::create_dir_all(project.path().join("web/src")).unwrap();
+        fs::write(
+            project.path().join("web/package.json"),
+            r#"{ "name": "web" }"#,
+        )
+        .unwrap();
+        fs::write(
+            project.path().join("web/src/engine.js"),
+            "export class Engine {}\n",
+        )
+        .unwrap();
+        let app = test_router(project.path());
+        // A package has no module of its own name, unlike a crate's root.
+        let created = json_request(
+            &app,
+            "POST",
+            "/api/notes?token=test-token",
+            serde_json::json!({ "module": "web", "title": "Front end", "filename": "front_end" }),
+        )
+        .await;
+        assert_eq!(created.0, StatusCode::CREATED, "{}", created.1);
+        let workspace = json_request(
+            &app,
+            "GET",
+            "/api/workspace?token=test-token",
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(workspace.1["notes"]["web"][0]["title"], "Front end");
     }
 
     #[tokio::test]

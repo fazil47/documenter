@@ -1,0 +1,119 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Virtualizer } from "@pierre/diffs";
+import { EditProvider, File, VirtualizerContext } from "@pierre/diffs/react";
+import { Editor } from "@pierre/diffs/edit";
+
+import useHelix from "./useHelix.js";
+
+const createEditor = (type, options, key) => new Editor(type, options, key);
+
+const fileOptions = {
+  theme: { dark: "pierre-dark", light: "pierre-light" },
+  // Follows the system appearance, like the rest of the workspace UI.
+  themeType: "system",
+  preferredHighlighter: "shiki-js",
+  // Lets Helix mode turn Pierre's caret into a block cursor through inherited
+  // variables, and a shift that useHelix sets on the carets themselves.
+  // Pierre's own rules are unlayered, so these layered overrides need !important.
+  unsafeCSS: `[data-caret] {
+    width: var(--helix-caret-width, 2px) !important;
+    translate: var(--helix-caret-shift, 0 0);
+    z-index: var(--helix-caret-layer, 2) !important;
+    animation-name: var(--helix-caret-animation, blinking) !important;
+  }`,
+};
+
+const MODE_LABELS = { normal: "NOR", insert: "INS", select: "SEL" };
+
+function HelixStatus({ status, children }) {
+  const { mode, pending, prompt, message, recording } = status;
+  return (
+    <footer className={`helix-status helix-${mode}`}>
+      <span className="helix-mode">{MODE_LABELS[mode]}</span>
+      {prompt ? (
+        <span className="helix-prompt">{prompt.label}{prompt.text}<span className="helix-prompt-cursor" /></span>
+      ) : (
+        <span className={`helix-message ${message?.error ? "error" : ""}`}>{message?.text}</span>
+      )}
+      {recording && <span className="helix-recording">[recording {recording}]</span>}
+      {children}
+      <span className="helix-pending">{pending}</span>
+    </footer>
+  );
+}
+
+// Pierre's editor over `file` ({ name, contents }), driven by Helix keys and
+// with Helix's status line while `helixEnabled`. Pierre edits while `editing`;
+// ending the edit session hands the final file to `onEditComplete`. The page
+// gets the editor through `onEditor` (undefined while detached) and Helix's
+// actions through `actionsRef`; `onCommand` runs Helix's commands, and
+// `statusExtra` shows in the status line.
+export default function PierreEditor({
+  file,
+  editing,
+  editStateKey,
+  onEditChange,
+  onEditComplete,
+  onEditor,
+  helixEnabled,
+  onCommand,
+  actionsRef,
+  statusExtra,
+}) {
+  const [editor, setEditor] = useState(undefined);
+  const [frame, setFrame] = useState(null);
+  // Renders only the lines in and near view, so the cost of a key or a scroll
+  // does not grow with the file. The editor frame is the scroller it watches;
+  // set up from its ref, as Pierre's own Virtualizer does, the File's ref has
+  // already queued its connection.
+  const [virtualizer] = useState(() => new Virtualizer());
+  const frameRef = useCallback((node) => {
+    setFrame(node);
+    if (node) virtualizer.setup(node);
+    else virtualizer.cleanUp();
+  }, [virtualizer]);
+
+  useEffect(() => { onEditor?.(editor); }, [editor, onEditor]);
+  // A page keeps no editor once this one is gone.
+  useEffect(() => () => onEditor?.(undefined), [onEditor]);
+
+  const editorOptions = useMemo(() => ({ onAttach: (attached) => setEditor(attached) }), []);
+  const complete = useCallback((event) => {
+    setEditor(undefined);
+    return onEditComplete?.(event) ?? "reject";
+  }, [onEditComplete]);
+
+  const [helixStatus, actions] = useHelix({ editor, container: frame, enabled: helixEnabled, fileName: file?.name, onCommand });
+  if (actionsRef) actionsRef.current = actions;
+
+  return (
+    <>
+      <div ref={frameRef} className={`code-editor ${helixEnabled ? `helix-${helixStatus.mode}` : ""}`}>
+        <div className="code-content">
+          <VirtualizerContext.Provider value={virtualizer}>
+            <EditProvider createEditor={createEditor}>
+              <File
+                key={editStateKey}
+                file={file}
+                options={fileOptions}
+                edit={editing}
+                editStateKey={editStateKey}
+                editorOptions={editorOptions}
+                onEditChange={onEditChange}
+                onEditComplete={complete}
+              />
+            </EditProvider>
+          </VirtualizerContext.Provider>
+        </div>
+        {helixEnabled && helixStatus.labels?.length > 0 && (
+          <div className="helix-labels" aria-hidden="true">
+            {helixStatus.labels.map(({ text, left, top, width, height, font }) => (
+              <span key={`${left}:${top}`} style={{ left, top, width, height, font, fontWeight: 700, lineHeight: `${height}px` }}>{text}</span>
+            ))}
+          </div>
+        )}
+      </div>
+      {helixEnabled && <HelixStatus status={helixStatus}>{statusExtra}</HelixStatus>}
+    </>
+  );
+}

@@ -1,29 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Virtualizer } from "@pierre/diffs";
-import { EditProvider, File, VirtualizerContext } from "@pierre/diffs/react";
-import { Editor } from "@pierre/diffs/edit";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, routes } from "./api.js";
 import LocationPicker from "./LocationPicker.jsx";
-import useHelix from "./useHelix.js";
-
-const createEditor = (type, options, key) => new Editor(type, options, key);
-
-const fileOptions = {
-  theme: { dark: "pierre-dark", light: "pierre-light" },
-  // Follows the system appearance, like the rest of the workspace UI.
-  themeType: "system",
-  preferredHighlighter: "shiki-js",
-  // Lets Helix mode turn Pierre's caret into a block cursor through inherited
-  // variables, and a shift that useHelix sets on the carets themselves.
-  // Pierre's own rules are unlayered, so these layered overrides need !important.
-  unsafeCSS: `[data-caret] {
-    width: var(--helix-caret-width, 2px) !important;
-    translate: var(--helix-caret-shift, 0 0);
-    z-index: var(--helix-caret-layer, 2) !important;
-    animation-name: var(--helix-caret-animation, blinking) !important;
-  }`,
-};
+import useHelixSetting from "./helixSetting.js";
+import PierreEditor from "./PierreEditor.jsx";
 
 const NAVIGATION_LABELS = {
   definition: "definition",
@@ -72,8 +52,6 @@ function selectionTarget(editor) {
   if (!primary) return undefined;
   return primary.direction === -1 ? { start: primary.end, end: primary.start } : { start: primary.start, end: primary.end };
 }
-
-const MODE_LABELS = { normal: "NOR", insert: "INS", select: "SEL" };
 
 const SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 
@@ -135,22 +113,9 @@ function useLanguageServer(moduleId, testFile, lookups) {
   return server;
 }
 
-function HelixStatus({ status, moduleId, testFile, lookups }) {
-  const { mode, pending, prompt, message, recording } = status;
-  const server = useLanguageServer(moduleId, testFile, lookups);
-  return (
-    <footer className={`helix-status helix-${mode}`}>
-      <span className="helix-mode">{MODE_LABELS[mode]}</span>
-      {prompt ? (
-        <span className="helix-prompt">{prompt.label}{prompt.text}<span className="helix-prompt-cursor" /></span>
-      ) : (
-        <span className={`helix-message ${message?.error ? "error" : ""}`}>{message?.text}</span>
-      )}
-      {recording && <span className="helix-recording">[recording {recording}]</span>}
-      <LanguageServerStatus server={server} />
-      <span className="helix-pending">{pending}</span>
-    </footer>
-  );
+// In the Helix status line, so it polls only in Helix mode.
+function LanguageServer({ moduleId, testFile, lookups }) {
+  return <LanguageServerStatus server={useLanguageServer(moduleId, testFile, lookups)} />;
 }
 
 // The source of module `moduleId`, or `testFile` if it is one of the module's test files.
@@ -163,22 +128,9 @@ export default function CodePage({ moduleId, testFile, workspaceRevision }) {
   const [status, setStatus] = useState("Loading…");
   const [error, setError] = useState("");
   const [externalChange, setExternalChange] = useState(false);
-  // Saved by the server, so it survives new ports and cleared browser storage.
-  // Undefined until loaded; the editor waits for it so no keys type as plain text.
-  const [helixEnabled, setHelixEnabled] = useState(undefined);
-  const settingsWrite = useRef(Promise.resolve());
+  // The editor waits for the setting, so no keys type as plain text.
+  const [helixEnabled, toggleHelixSetting] = useHelixSetting(setError);
   const [editor, setEditor] = useState(undefined);
-  const [editorFrame, setEditorFrame] = useState(null);
-  // Renders only the lines in and near view, so the cost of a key or a scroll
-  // does not grow with the file. The editor frame is the scroller it watches;
-  // set up from its ref, as Pierre's own Virtualizer does, the File's ref has
-  // already queued its connection.
-  const [virtualizer] = useState(() => new Virtualizer());
-  const editorFrameRef = useCallback((node) => {
-    setEditorFrame(node);
-    if (node) virtualizer.setup(node);
-    else virtualizer.cleanUp();
-  }, [virtualizer]);
   const draft = useRef("");
   const saveRequested = useRef(false);
   const quitAfterSave = useRef(false);
@@ -251,7 +203,7 @@ export default function CodePage({ moduleId, testFile, workspaceRevision }) {
       setExternalChange(false);
       setStatus("Saved");
       if (quitAfterSave.current) {
-        leavePage(routes.module(moduleId), leaving);
+        leavePage(routes.graph({ focus: moduleId }), leaving);
       }
     } catch (reason) {
       quitAfterSave.current = false;
@@ -280,7 +232,6 @@ export default function CodePage({ moduleId, testFile, workspaceRevision }) {
   }, [source]);
 
   const onEditComplete = useCallback((event) => {
-    setEditor(undefined);
     if (!saveRequested.current) return "reject";
     saveRequested.current = false;
     setFile(event.file);
@@ -310,7 +261,6 @@ export default function CodePage({ moduleId, testFile, workspaceRevision }) {
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [dirty]);
 
-  const editorOptions = useMemo(() => ({ onAttach: (attached) => setEditor(attached) }), []);
   const [picker, setPicker] = useState(null);
   const [lookups, setLookups] = useState(0);
   const helixActions = useRef(undefined);
@@ -374,7 +324,7 @@ export default function CodePage({ moduleId, testFile, workspaceRevision }) {
     // Returns an error for the Helix status line when the command cannot run.
     const leave = (force) => {
       if (dirty && !force) return "unsaved changes; use :q! to discard them or :wq to save first";
-      leavePage(routes.module(moduleId), leaving);
+      leavePage(routes.graph({ focus: moduleId }), leaving);
       return undefined;
     };
     if (command.type === "write") {
@@ -397,16 +347,8 @@ export default function CodePage({ moduleId, testFile, workspaceRevision }) {
     return undefined;
   }, [dirty, save, load, moduleId, navigate]);
 
-  const [helixStatus, actions] = useHelix({
-    editor,
-    container: editorFrame,
-    enabled: helixEnabled,
-    fileName: source?.path,
-    onCommand: onHelixCommand,
-  });
-  helixActions.current = actions;
-
   useEffect(() => {
+    const actions = helixActions.current;
     if (!editor || !arrival.current) return undefined;
     editor.focus();
     // Pierre places its caret when focused, so select the target on the next frame.
@@ -422,7 +364,7 @@ export default function CodePage({ moduleId, testFile, workspaceRevision }) {
       rememberInHistory({ helixOlder: true }, url);
     });
     return () => cancelAnimationFrame(frame);
-  }, [editor, helixEnabled, actions]);
+  }, [editor, helixEnabled]);
 
   // A page restored from the back-forward cache is not leaving anymore.
   useEffect(() => {
@@ -433,22 +375,8 @@ export default function CodePage({ moduleId, testFile, workspaceRevision }) {
     return () => window.removeEventListener("pageshow", pageshow);
   }, []);
 
-  useEffect(() => {
-    api("/api/settings")
-      .then((settings) => setHelixEnabled(Boolean(settings.helix)))
-      .catch((reason) => {
-        setHelixEnabled(false);
-        setError(reason.message);
-      });
-  }, []);
-
   const toggleHelix = () => {
-    const enabled = !helixEnabled;
-    setHelixEnabled(enabled);
-    // One save at a time, so the last toggle wins.
-    settingsWrite.current = settingsWrite.current
-      .then(() => api("/api/settings", { method: "PUT", body: JSON.stringify({ helix: enabled }) }))
-      .catch((reason) => setError(reason.message));
+    toggleHelixSetting();
     editor?.focus();
   };
 
@@ -461,7 +389,7 @@ export default function CodePage({ moduleId, testFile, workspaceRevision }) {
     <main className="code-page">
       <header className="topbar editor-toolbar">
         <a className="brand" href={routes.graph()} onClick={() => rememberInHistory({ helixNewer: false })}>documenter</a>
-        <a className="back-link" href={routes.module(moduleId)} onClick={() => rememberInHistory({ helixNewer: false })}>← {moduleId}</a>
+        <a className="back-link" href={routes.graph({ focus: moduleId })} onClick={() => rememberInHistory({ helixNewer: false })}>← {moduleId}</a>
         <button className={helixEnabled ? "toggle active" : "toggle"} type="button" aria-pressed={helixEnabled} onClick={toggleHelix}>Helix</button>
         <button className="primary" type="button" onClick={save} disabled={!dirty || !editing}>Save</button>
         <span className={`save-status ${error ? "error" : ""}`}>{error || status}</span>
@@ -472,39 +400,25 @@ export default function CodePage({ moduleId, testFile, workspaceRevision }) {
           <button type="button" onClick={load}>Discard local edits and reload</button>
         </div>
       )}
-      <div ref={editorFrameRef} className={`code-editor ${helixEnabled ? `helix-${helixStatus.mode}` : ""}`}>
-        <div className="code-content">
-          <VirtualizerContext.Provider value={virtualizer}>
-            <EditProvider createEditor={createEditor}>
-              <File
-                key={generation}
-                file={file}
-                options={fileOptions}
-                edit={editing}
-                editStateKey={`source:${moduleId}:${testFile ?? ""}:${generation}`}
-                editorOptions={editorOptions}
-                onEditChange={onEditChange}
-                onEditComplete={onEditComplete}
-              />
-            </EditProvider>
-          </VirtualizerContext.Provider>
-        </div>
-        {helixEnabled && helixStatus.labels?.length > 0 && (
-          <div className="helix-labels" aria-hidden="true">
-            {helixStatus.labels.map(({ text, left, top, width, height, font }) => (
-              <span key={`${left}:${top}`} style={{ left, top, width, height, font, fontWeight: 700, lineHeight: `${height}px` }}>{text}</span>
-            ))}
-          </div>
-        )}
-      </div>
-      {helixEnabled && <HelixStatus status={helixStatus} moduleId={moduleId} testFile={testFile} lookups={lookups} />}
+      <PierreEditor
+        file={file}
+        editing={editing}
+        editStateKey={`source:${moduleId}:${testFile ?? ""}:${generation}`}
+        onEditChange={onEditChange}
+        onEditComplete={onEditComplete}
+        onEditor={setEditor}
+        helixEnabled={helixEnabled}
+        onCommand={onHelixCommand}
+        actionsRef={helixActions}
+        statusExtra={<LanguageServer moduleId={moduleId} testFile={testFile} lookups={lookups} />}
+      />
       {picker && (
         <LocationPicker
           title={picker.title}
           locations={picker.locations}
           onPick={(location) => {
             const failure = openLocation(location);
-            if (failure) actions.notify(failure, true);
+            if (failure) helixActions.current?.notify(failure, true);
             else setPicker(null);
           }}
           onClose={() => setPicker(null)}

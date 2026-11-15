@@ -1,10 +1,20 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 
 import { api, routes } from "./api.js";
 import Markdown from "./Markdown.jsx";
-import { indentMarkdown } from "./markdownIndent.js";
 import { NoteSync } from "./noteSync.js";
+import useHelixSetting from "./helixSetting.js";
+import PierreEditor from "./PierreEditor.jsx";
+
+// Where the editor's caret is in `text`, as an offset: the head of its primary selection.
+function caretOffset(editor, text) {
+  const selections = editor?.getViewState().selections ?? [];
+  const primary = selections[selections.length - 1];
+  if (!primary) return text.length;
+  const { line, character } = primary.direction === -1 ? primary.start : primary.end;
+  const lines = text.split("\n");
+  return lines.slice(0, line).reduce((offset, each) => offset + each.length + 1, 0) + Math.min(character, lines[line]?.length ?? 0);
+}
 
 function DrawingDialog({ onClose, onCreate, busy, error }) {
   const [name, setName] = useState("");
@@ -29,14 +39,19 @@ function DrawingDialog({ onClose, onCreate, busy, error }) {
     </div>
   );
 }
-// A note: Markdown with embedded drawings, edited in Source or Preview mode.
-// `NoteSync` holds the note and saves and reloads it.
+// A note: Markdown with embedded drawings, edited in Source mode with the
+// source pages' editor (Helix included), or read in Preview mode. `NoteSync`
+// holds the note and saves and reloads it.
 export default function NotePage({ moduleId, filename, workspaceRevision }) {
   const [mode, setMode] = useState("preview");
   const [drawingDialog, setDrawingDialog] = useState(false);
   const [drawingBusy, setDrawingBusy] = useState(false);
   const [drawingError, setDrawingError] = useState("");
-  const editorRef = useRef(null);
+  const [settingsError, setSettingsError] = useState("");
+  const [helixEnabled, toggleHelixSetting] = useHelixSetting(setSettingsError);
+  const [editor, setEditor] = useState(undefined);
+  // Set when the page leaves on purpose, so it does not ask whether to.
+  const leaving = useRef(false);
   const seenWorkspaceRevision = useRef(workspaceRevision);
   const [, rerender] = useReducer((count) => count + 1, 0);
   // One per page: App gives each note its own NotePage.
@@ -61,16 +76,65 @@ export default function NotePage({ moduleId, filename, workspaceRevision }) {
   }, [workspaceRevision, sync]);
 
   const saveContent = useCallback((...values) => sync.save(...values), [sync]);
-  const setContent = useCallback((value) => sync.edit(value), [sync]);
+
+  // The editor keeps its own text while typing; it is given the note again only
+  // when the text changed other than by typing in it (a load, a reload, discarded
+  // edits), or when Source mode opens.
+  const typed = useRef(null);
+  const [editorFile, setEditorFile] = useState(null);
+  const [generation, setGeneration] = useState(0);
+  useEffect(() => {
+    if (mode !== "source") {
+      typed.current = null;
+      setEditorFile(null);
+      return;
+    }
+    if (!document || content === typed.current) return;
+    typed.current = content;
+    setEditorFile({ name: filename, contents: content });
+    setGeneration((current) => current + 1);
+  }, [mode, document, content, filename]);
+
+  // Opening Source mode puts the caret in the editor, as a code page does.
+  useEffect(() => { editor?.focus(); }, [editor]);
+
+  const onEditChange = useCallback((event) => {
+    typed.current = event.file.contents;
+    sync.edit(event.file.contents);
+  }, [sync]);
+
+  const leave = useCallback(() => {
+    leaving.current = true;
+    window.location.assign(routes.graph({ focus: moduleId }));
+  }, [moduleId]);
+
+  // Returns an error for the Helix status line when the command cannot run.
+  const onHelixCommand = useCallback((command) => {
+    if (command.type === "write") {
+      if (!command.quit) saveContent();
+      else if (!sync.dirty) leave();
+      else saveContent().then((saved) => saved && leave());
+    } else if (command.type === "quit") {
+      if (sync.dirty && !command.force) return "unsaved changes; use :q! to discard them or :wq to save first";
+      leave();
+    } else if (command.type === "reload") {
+      sync.discard();
+    } else if (command.type === "navigate") {
+      return "notes have no language server";
+    }
+    return undefined;
+  }, [sync, saveContent, leave]);
 
   useEffect(() => {
     const keydown = (event) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
       if (event.key === "Enter") {
         event.preventDefault();
+        event.stopPropagation();
         setMode((current) => (current === "source" ? "preview" : "source"));
       } else if (event.key.toLowerCase() === "s") {
         event.preventDefault();
+        event.stopPropagation();
         saveContent();
       }
     };
@@ -79,14 +143,15 @@ export default function NotePage({ moduleId, filename, workspaceRevision }) {
   }, [saveContent]);
 
   useEffect(() => {
+    // Reads the note now, not as of the last render: `:wq` leaves right after its save.
     const beforeUnload = (event) => {
-      if (!dirty) return;
+      if (!sync.dirty || leaving.current) return;
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [dirty]);
+  }, [sync]);
 
   async function createDrawing(name) {
     setDrawingBusy(true);
@@ -101,10 +166,9 @@ export default function NotePage({ moduleId, filename, workspaceRevision }) {
         method: "POST",
         body: JSON.stringify({ module: moduleId, document: filename, name }),
       });
-      const textarea = editorRef.current;
       // The editor's text now, not when the dialog opened, so typing meanwhile is kept.
       const current = sync.content;
-      const position = textarea?.selectionStart ?? current.length;
+      const position = caretOffset(editor, current);
       const before = current.slice(0, position);
       const after = current.slice(position);
       const prefix = before && !before.endsWith("\n") ? "\n\n" : before.endsWith("\n\n") ? "" : "\n";
@@ -128,14 +192,19 @@ export default function NotePage({ moduleId, filename, workspaceRevision }) {
     <main className="editor-page">
       <header className="topbar editor-toolbar">
         <a className="brand" href={routes.graph()}>documenter</a>
-        <a className="back-link" href={routes.module(moduleId)}>← {moduleId}</a>
+        <a className="back-link" href={routes.graph({ focus: moduleId })}>← {moduleId}</a>
         <div className="mode-toggle" aria-label="note mode">
           <button className={mode === "source" ? "active" : ""} type="button" onClick={() => setMode("source")}>Source</button>
           <button className={mode === "preview" ? "active" : ""} type="button" onClick={() => setMode("preview")}>Preview</button>
         </div>
-        {mode === "source" && <button type="button" onClick={() => setDrawingDialog(true)}>Insert drawing</button>}
+        {mode === "source" && helixEnabled !== undefined && (
+          <>
+            <button className={helixEnabled ? "toggle active" : "toggle"} type="button" aria-pressed={helixEnabled} onClick={() => { toggleHelixSetting(); editor?.focus(); }}>Helix</button>
+            <button type="button" onClick={() => setDrawingDialog(true)}>Insert drawing</button>
+          </>
+        )}
         <button className="primary" type="button" onClick={() => saveContent()} disabled={!dirty}>Save</button>
-        <span className={`save-status ${error ? "error" : ""}`}>{error || status}</span>
+        <span className={`save-status ${error || settingsError ? "error" : ""}`}>{error || settingsError || status}</span>
       </header>
       {externalChange && (
         <div className="conflict-banner">
@@ -144,23 +213,18 @@ export default function NotePage({ moduleId, filename, workspaceRevision }) {
         </div>
       )}
       {mode === "source" ? (
-        <textarea
-          ref={editorRef}
-          className="markdown-editor"
-          value={content}
-          onChange={(event) => setContent(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            const editor = event.currentTarget;
-            const direction = editor.selectionDirection;
-            const next = indentMarkdown(editor.value, editor.selectionStart, editor.selectionEnd, event.shiftKey);
-            flushSync(() => setContent(next.value));
-            editor.setSelectionRange(next.start, next.end, direction);
-          }}
-          spellCheck="true"
-          aria-label="Markdown source"
-        />
+        // The editor waits for the Helix setting, so no keys type as plain text.
+        editorFile && helixEnabled !== undefined && (
+          <PierreEditor
+            file={editorFile}
+            editing
+            editStateKey={`note:${moduleId}:${filename}:${generation}`}
+            onEditChange={onEditChange}
+            onEditor={setEditor}
+            helixEnabled={helixEnabled}
+            onCommand={onHelixCommand}
+          />
+        )
       ) : (
         <div className="preview-shell">
           <Markdown module={moduleId} document={filename}>{content}</Markdown>

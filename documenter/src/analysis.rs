@@ -93,6 +93,16 @@ impl Workspace {
         self.modules.iter().map(|module| module.id.as_str())
     }
 
+    /// What notes can be about: every module, and every crate or package as a
+    /// whole, by its name. A Rust crate's root module has the crate's name.
+    pub(crate) fn note_subjects(&self) -> Vec<&str> {
+        let crates = self.modules.iter().map(|module| module.crate_name.as_str());
+        let mut subjects = self.module_ids().chain(crates).collect::<Vec<_>>();
+        subjects.sort_unstable();
+        subjects.dedup();
+        subjects
+    }
+
     fn module(&self, id: &str) -> Option<&Module> {
         self.modules.iter().find(|module| module.id == id)
     }

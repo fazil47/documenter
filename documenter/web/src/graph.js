@@ -11,6 +11,12 @@ function visibleNode(id, folded) {
 
 // The module whose node shows module `id` in the module graph: itself, or the
 // nearest parent it is folded into.
+// The id of the box a crate or package is drawn in.
+export const boxId = (name) => `__crate__${name}`;
+
+// The crate or package whose box `id` is, or null.
+export const boxName = (id) => (id?.startsWith("__crate__") ? id.slice("__crate__".length) : null);
+
 export function shownModule(workspace, id) {
   return visibleNode(id, new Set(workspace.modules.filter((module) => module.folded).map((module) => module.id)));
 }
@@ -25,7 +31,7 @@ export function graphElements(workspace) {
   // Each Rust crate or JavaScript package is a box, labelled with its language.
   const languages = new Map(workspace.modules.map((module) => [module.crate_name, module.language]));
   const parents = [...languages].map(([name, language]) => ({
-    data: { id: `__crate__${name}`, label: name, box: true, language },
+    data: { id: boxId(name), label: name, box: true, language },
   }));
   const modules = visibleModules.map((module) => ({
     data: {
@@ -34,7 +40,7 @@ export function graphElements(workspace) {
       label: module.id === module.crate_name
         ? (module.language === "javascript" ? "package root" : "crate root")
         : module.name,
-      parent: `__crate__${module.crate_name}`,
+      parent: boxId(module.crate_name),
       fileBacked: module.file_backed,
     },
   }));

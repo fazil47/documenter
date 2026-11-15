@@ -95,9 +95,9 @@ code actions menu (`Cmd+.` on macOS or `Ctrl+.` on Windows/Linux).
 
 ## Documentation layout
 
-Every module can have notes: rough Markdown for sketching out thoughts while
-reading the code. They are personal, so they live outside the repository, in a
-folder per workspace and module:
+Every module, and every crate or package as a whole, can have notes: rough
+Markdown for sketching out thoughts while reading the code. They are personal,
+so they live outside the repository, in a folder per workspace and module:
 
 ```text
 ~/.documenter/notes/<workspace>/<crate>/<module_path>/<note>.md
@@ -128,11 +128,17 @@ would be drawn module to module, across the boxes. Source pages edit JavaScript
 and TypeScript too, with the same Helix navigation and syntax-aware commands as
 Rust.
 
-Clicking a module in the graph focuses it: the camera moves to the module and
-everything it depends on, the rest fades, and a card shows the start of its
-documentation and an **Inspect** button that opens its page. Nodes stay where
-they are. Escape, clicking the background, **Fit**, or the browser's back button
-return to the full graph. The **Behaviour** view maps what works together: state
+Clicking a module in the graph focuses it: everything but the module and what it
+depends on fades, and a sidebar on the right shows its documentation, its files
+(its source, its test files, and its submodules' files, in a tree, each opening
+in the source view), its notes, tests, state models, the protocols it takes part
+in, and its oracles; an element of the Behaviour view shows its specification. Clicking a crate's or
+package's box focuses it as a whole, with its modules' files and its own notes.
+The camera stays where it is; **Fit** shows the whole graph, and search brings
+the module it finds into view. Escape, the sidebar's close button, clicking the
+background, or the browser's back button leave focus. Dragging with the right
+button pans anywhere, and dragging a box with the left button moves it with its
+modules. The **Behaviour** view maps what works together: state
 machines, protocols, computations (Lean oracles), the modules a protocol names,
 and what is outside the workspace (the user, a file, another process), and
 nothing else. Each protocol links to its participants, labelled by role. The
@@ -152,7 +158,8 @@ fold = ["interface", "internal"]
 
 This matches `crate::interface` and `crate::render_api::interface`, but not
 `crate::interfaces`. Folding affects only the graph; every module remains in the
-analyzed workspace and keeps its details route.
+analyzed workspace, and a folded module's properties are a click away in its
+parent's file tree.
 
 Every crate retains a visible, clickable `crate root` node, including libraries
 with visible child modules. Configured folding applies only to child modules;
@@ -165,14 +172,15 @@ Project-owned directory, module, and crate names use underscores. The Zed
 extension directory and Cargo package are named `documenter_zed`; reinstall a
 previous dev extension from this directory after updating an older checkout.
 
-Markdown edits use **Source** and **Preview** modes. `Cmd+Enter` on macOS or
+Notes have **Source** and **Preview** modes; Source edits the Markdown in the
+source pages' editor, Helix mode included. `Cmd+Enter` on macOS or
 `Ctrl+Enter` on Windows/Linux toggles them. The visible **Save** button and
 `Cmd+S`/`Ctrl+S` save note or drawing changes. External changes refresh live;
 dirty editors keep their local text and report a conflict instead of overwriting
 disk content.
 
-File-backed modules also have a **View source** page that shows the module's
-Rust file with syntax highlighting and edits it in place. Saving uses the same
+File-backed modules also have a source page, opened from their file tree, that
+shows the module's Rust file with syntax highlighting and edits it in place. Saving uses the same
 `Cmd+S`/`Ctrl+S` shortcut and conflict detection as notes. The workspace
 follows the system's light or dark appearance.
 
@@ -218,10 +226,10 @@ workspace members yet.
 
 ## Tests and specs
 
-A module's page lists its tests, including those in its inline `#[cfg(test)]`
+A module's sidebar lists its tests, including those in its inline `#[cfg(test)]`
 submodules (a test module in a file of its own is not read) and in `proptest!`
 blocks, which are marked as property tests. Files
-in folders beside a module's submodules specify it, and appear on its page:
+in folders beside a module's submodules specify it, and appear in its sidebar:
 
 ```text
 src/server.rs
@@ -259,6 +267,6 @@ every delay and failure (`SIMULATION_SEEDS=2000` runs more), and `npm test` runs
 the page's `NoteSync` with fast-check's scheduler deciding the order of every request and
 reply. An oracle defines in Lean what a module's results mean, with proofs about
 them; `lakefile.toml` at the root builds them, and property tests compare the
-code, Rust and JavaScript, with them. A module's page lists each oracle with the
-oracles it imports, and a focused module's card in the graph links to them. Each
+code, Rust and JavaScript, with them. A focused module's sidebar lists each oracle with the
+oracles it imports. Each
 file's leading comment is its summary.
