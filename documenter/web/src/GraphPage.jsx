@@ -238,10 +238,13 @@ export default function GraphPage({ workspace, notes, folder }) {
   const [readyGraph, setReadyGraph] = useState(null);
   const [focus, setFocus] = useState(focusFromUrl);
   const [view, setView] = useState(viewFromUrl);
-  const elements = useMemo(
-    () => (view === "behaviour" ? behaviourElements(workspace) : graphElements(workspace)),
+  // Kept by content: the workspace reloads on every change (a note saved, a
+  // file edited), and a new graph is laid out afresh, losing what was moved.
+  const elementsJson = useMemo(
+    () => JSON.stringify(view === "behaviour" ? behaviourElements(workspace) : graphElements(workspace)),
     [workspace, view],
   );
+  const elements = useMemo(() => JSON.parse(elementsJson), [elementsJson]);
   const boxes = useMemo(() => elements.filter((element) => element.data.box).map((element) => element.data), [elements]);
   // A crate or package focused as a whole, in the module graph.
   const group = view === "modules" ? focusedGroup(workspace, focus) : null;
