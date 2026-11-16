@@ -319,47 +319,44 @@ export default function GraphPage({ workspace, notes, folder }) {
     graph.on("tap", (event) => {
       if (event.target === graph) focusOn(null);
     });
-    // Dragging with the right button pans, wherever it starts; the left
+    // Dragging with shift held pans, wherever it starts; without it, the left
     // button only moves nodes and boxes, so a box that fills the view can
     // still be dragged. Cytoscape's own panning is off only while the left
     // button is down, since its wheel and trackpad zoom need it on.
     const container = containerRef.current;
     let panFrom = null;
-    // Whether the last right-button press panned, so its context menu, which
-    // some systems open on release, wherever that is, stays closed.
-    let panned = false;
     const pressed = (event) => {
-      if (event.button === 0) graph.userPanningEnabled(false);
-      if (event.button !== 2) return;
+      if (event.button !== 0) return;
+      graph.userPanningEnabled(false);
+      if (!event.shiftKey) return;
+      // Nothing under the pointer moves with the view.
+      graph.autoungrabify(true);
       panFrom = { x: event.clientX, y: event.clientY };
-      panned = false;
+    };
+    const ended = () => {
+      panFrom = null;
+      graph.userPanningEnabled(true);
+      graph.autoungrabify(false);
     };
     const moved = (event) => {
       if (!panFrom) return;
       // The button was let go where no release reached the page.
-      if ((event.buttons & 2) === 0) {
-        panFrom = null;
+      if ((event.buttons & 1) === 0) {
+        ended();
         return;
       }
       graph.panBy({ x: event.clientX - panFrom.x, y: event.clientY - panFrom.y });
       panFrom = { x: event.clientX, y: event.clientY };
-      panned = true;
     };
     const released = (event) => {
-      if (event.button === 0) graph.userPanningEnabled(true);
-      if (event.button === 2) panFrom = null;
+      if (event.button === 0) ended();
     };
-    // A release outside the window never arrives; leaving it ends the press.
-    const left = () => graph.userPanningEnabled(true);
-    const noMenu = (event) => {
-      if (panned || container.contains(event.target)) event.preventDefault();
-      panned = false;
-    };
-    container.addEventListener("mousedown", pressed);
+    // Before Cytoscape's own handlers, so a shift press never grabs a node.
+    container.addEventListener("mousedown", pressed, true);
     window.addEventListener("mousemove", moved);
     window.addEventListener("mouseup", released);
-    window.addEventListener("blur", left);
-    window.addEventListener("contextmenu", noMenu);
+    // A release outside the window never arrives; leaving it ends the press.
+    window.addEventListener("blur", ended);
     // Keeps the box labels above their boxes while panning, zooming, and animating.
     graph.on("render", () => {
       // Hidden while the graph is hidden for its first layout, and faded with their boxes.
@@ -389,11 +386,10 @@ export default function GraphPage({ workspace, notes, folder }) {
     const restyle = () => graph.style(graphStyle());
     scheme.addEventListener("change", restyle);
     return () => {
-      container.removeEventListener("mousedown", pressed);
+      container.removeEventListener("mousedown", pressed, true);
       window.removeEventListener("mousemove", moved);
       window.removeEventListener("mouseup", released);
-      window.removeEventListener("blur", left);
-      window.removeEventListener("contextmenu", noMenu);
+      window.removeEventListener("blur", ended);
       scheme.removeEventListener("change", restyle);
       graphRef.current = null;
       graph.destroy();
