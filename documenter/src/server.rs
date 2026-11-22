@@ -351,7 +351,8 @@ struct WorkspaceResponse {
     /// project's folder; the whole root if it has none, such as `/`.
     folder: String,
     workspace: Workspace,
-    /// Each module's notes, by module id.
+    /// The notes about each subject: a module by its id, a crate or package by
+    /// its name, and the workspace as a whole as `*`.
     notes: std::collections::BTreeMap<String, Vec<Note>>,
 }
 
@@ -366,7 +367,7 @@ async fn get_workspace(
     // Notes are read from disk, so not under the model lock.
     let notes = state
         .notes
-        .notes(workspace.note_subjects().into_iter().map(str::to_owned));
+        .notes(note_subjects(&workspace).into_iter().map(str::to_owned));
     let folder = state
         .root
         .file_name()
@@ -816,10 +817,18 @@ async fn get_drawing_file(
     Ok(([(header::CONTENT_TYPE, "image/svg+xml")], bytes).into_response())
 }
 
-/// Whether notes can be about `module`: a module, or a crate or package as a whole.
+/// What notes can be about: each module, each crate or package as a whole, and
+/// the workspace as a whole.
+fn note_subjects(workspace: &Workspace) -> Vec<&str> {
+    let mut subjects = workspace.note_subjects();
+    subjects.push(notes::WORKSPACE);
+    subjects
+}
+
+/// Whether notes can be about `module` (see `note_subjects`).
 async fn ensure_note_subject(state: &AppState, module: &str) -> ApiResult<()> {
     let model = state.model.read().await;
-    if model.workspace.note_subjects().contains(&module) {
+    if note_subjects(&model.workspace).contains(&module) {
         Ok(())
     } else {
         Err(ApiError::new(StatusCode::NOT_FOUND, "module not found"))
@@ -1217,6 +1226,24 @@ mod tests {
         .await;
         assert_eq!(saved.0, StatusCode::OK);
         assert_eq!(saved.1["title"], "Async Rendering");
+
+        let about_workspace = json_request(
+            &app,
+            "POST",
+            "/api/notes?token=test-token",
+            serde_json::json!({ "module": "*", "title": "Roadmap", "filename": "roadmap" }),
+        )
+        .await;
+        assert_eq!(about_workspace.0, StatusCode::CREATED);
+        assert!(store.parent().unwrap().parent().unwrap().join("roadmap.md").is_file());
+        let workspace = json_request(
+            &app,
+            "GET",
+            "/api/workspace?token=test-token",
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(workspace.1["notes"]["*"][0]["title"], "Roadmap");
 
         let unknown_module = json_request(
             &app,

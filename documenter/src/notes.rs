@@ -1,12 +1,17 @@
 //! Notes and their drawings, kept per workspace outside the repository:
 //! `~/.documenter/notes/<workspace>/<crate>/<module path>/` holds a module's
-//! `*.md` notes and the `*.svg` drawings they embed.
+//! `*.md` notes and the `*.svg` drawings they embed, and
+//! `~/.documenter/notes/<workspace>/` itself those about the whole workspace.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use serde::Serialize;
+
+/// The subject of notes about the workspace as a whole. No module, crate or
+/// package can be named `*`, so it never stands for one of theirs.
+pub(crate) const WORKSPACE: &str = "*";
 
 pub(crate) struct Notes {
     /// `~/.documenter/notes`, shared by every workspace.
@@ -123,8 +128,12 @@ impl Notes {
         Ok((self.fresh(module_id, &filename)?, filename))
     }
 
-    /// Where a module's notes and drawings live; it may not exist yet.
+    /// Where a module's notes and drawings live; it may not exist yet. The
+    /// workspace's own are in its folder, beside its crates' folders.
     pub(crate) fn folder(&self, module_id: &str) -> PathBuf {
+        if module_id == WORKSPACE {
+            return self.root.clone();
+        }
         module_id
             .split("::")
             .fold(self.root.clone(), |path, segment| path.join(segment))
@@ -324,6 +333,23 @@ mod tests {
         let listed = notes.notes(["app".to_owned(), "app::engine".to_owned()]);
         assert_eq!(listed.keys().collect::<Vec<_>>(), ["app::engine"]);
         assert_eq!(listed["app::engine"][0].title, "Frame Loop");
+    }
+
+    #[test]
+    fn keeps_the_workspaces_own_notes_beside_its_crates() {
+        let directory = tempfile::tempdir().unwrap();
+        let notes = Notes::at(directory.path().join("store"), Path::new("/work/app")).unwrap();
+        let (note, _) = notes.new_note(WORKSPACE, "roadmap").unwrap();
+        assert!(note.ends_with("-work-app/roadmap.md"));
+        std::fs::write(&note, "# Roadmap\n").unwrap();
+        let (module_note, _) = notes.new_note("app", "entry").unwrap();
+        std::fs::write(&module_note, "# Entry\n").unwrap();
+
+        assert_eq!(notes.note(WORKSPACE, "roadmap.md").unwrap(), note);
+        let listed = notes.notes([WORKSPACE.to_owned(), "app".to_owned()]);
+        assert_eq!(listed[WORKSPACE].len(), 1);
+        assert_eq!(listed[WORKSPACE][0].title, "Roadmap");
+        assert_eq!(listed["app"][0].title, "Entry");
     }
 
     #[test]

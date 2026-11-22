@@ -2,6 +2,9 @@ const params = new URLSearchParams(window.location.search);
 
 export const token = params.get("token") || "";
 
+// The subject of notes about the workspace as a whole, as the server names it.
+export const WORKSPACE = "*";
+
 export function apiUrl(path, values = {}) {
   const url = new URL(path, window.location.origin);
   url.searchParams.set("token", token);

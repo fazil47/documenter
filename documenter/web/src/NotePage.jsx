@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
-import { api, routes } from "./api.js";
+import { api, routes, WORKSPACE } from "./api.js";
 import Markdown from "./Markdown.jsx";
 import { NoteSync } from "./noteSync.js";
 import useHelixSetting from "./helixSetting.js";
@@ -192,7 +192,7 @@ export default function NotePage({ moduleId, filename, folder, workspaceRevision
     <main className="editor-page">
       <header className="topbar editor-toolbar">
         <a className="brand" href={routes.graph()}>{folder}</a>
-        <a className="back-link" href={routes.graph({ focus: moduleId })}>← {moduleId}</a>
+        <a className="back-link" href={routes.graph({ focus: moduleId })}>← {moduleId === WORKSPACE ? folder : moduleId}</a>
         <div className="mode-toggle" aria-label="note mode">
           <button className={mode === "source" ? "active" : ""} type="button" onClick={() => setMode("source")}>Source</button>
           <button className={mode === "preview" ? "active" : ""} type="button" onClick={() => setMode("preview")}>Preview</button>

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use anyhow::{Context, bail};
 
 use crate::analysis::Workspace;
-use crate::notes::Notes;
+use crate::notes::{Notes, WORKSPACE};
 
 /// A question about the workspace. Module names are full ids or unique
 /// `::`-separated suffixes of one, such as `server::watch`.
@@ -32,7 +32,7 @@ pub fn inspect(root: Option<PathBuf>, query: Query) -> anyhow::Result<()> {
     };
     let workspace = Workspace::load(&start)?;
     let answer = match query {
-        Query::Modules => modules(&workspace),
+        Query::Modules => modules(&workspace, &Notes::for_workspace(workspace.root())),
         Query::Module(name) => {
             let notes = Notes::for_workspace(workspace.root());
             module(&workspace, &notes, resolve(&workspace, &name)?)
@@ -57,7 +57,7 @@ fn resolve<'a>(workspace: &'a Workspace, name: &str) -> anyhow::Result<&'a str> 
     }
 }
 
-fn modules(workspace: &Workspace) -> String {
+fn modules(workspace: &Workspace, notes: &anyhow::Result<Notes>) -> String {
     let mut out = String::new();
     // By path segments, so `a::b` follows `a` and not, say, `a1`.
     let mut ids = workspace.module_ids().collect::<Vec<_>>();
@@ -98,6 +98,7 @@ fn modules(workspace: &Workspace) -> String {
     for warning in workspace.warnings() {
         let _ = writeln!(out, "warning: {warning}");
     }
+    write_notes(&mut out, notes, WORKSPACE);
     out
 }
 
@@ -191,10 +192,16 @@ fn module(workspace: &Workspace, notes: &anyhow::Result<Notes>, id: &str) -> Str
     list(&mut out, "submodules", &workspace.children(id));
     list(&mut out, "uses", &workspace.uses(id));
     list(&mut out, "used by", &workspace.used_by(id));
+    write_notes(&mut out, notes, id);
+    out
+}
+
+// The folder of the notes about `subject` (a module, or the workspace), and their titles.
+fn write_notes(out: &mut String, notes: &anyhow::Result<Notes>, subject: &str) {
     match notes {
         Ok(notes) => {
-            let _ = writeln!(out, "notes folder: {}", notes.folder(id).display());
-            for note in notes.module_notes(id) {
+            let _ = writeln!(out, "notes folder: {}", notes.folder(subject).display());
+            for note in notes.module_notes(subject) {
                 let _ = writeln!(out, "  {}  ({})", note.title(), note.filename());
             }
         }
@@ -202,7 +209,6 @@ fn module(workspace: &Workspace, notes: &anyhow::Result<Notes>, id: &str) -> Str
             let _ = writeln!(out, "notes: unavailable ({error:#})");
         }
     }
-    out
 }
 
 fn graph(workspace: &Workspace) -> String {
@@ -313,10 +319,11 @@ mod tests {
         let workspace = Workspace::load(temp.path()).unwrap();
 
         assert_eq!(
-            modules(&workspace),
+            modules(&workspace, &Err(anyhow::anyhow!("no home"))),
             "sample  (src/lib.rs)  A sample crate.\n  \
              server  (src/server.rs)  Serves things to clients.\n    \
-             watch  (src/server/watch.rs)  Watches files.\n"
+             watch  (src/server/watch.rs)  Watches files.\n\
+             notes: unavailable (no home)\n"
         );
         assert_eq!(
             graph(&workspace),

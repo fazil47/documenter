@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { api, routes } from "./api.js";
+import { api, routes, WORKSPACE } from "./api.js";
 import Markdown from "./Markdown.jsx";
 import { suggestedFilename } from "./names.js";
 
@@ -246,6 +246,19 @@ function Notes({ subject, notes }) {
   );
 }
 
+// The workspace as a whole: its own notes, about no one module.
+function WorkspaceProperties({ folder, notes }) {
+  return (
+    <>
+      <header className="properties-heading">
+        <div className="eyebrow">Workspace</div>
+        <h2>{folder}</h2>
+      </header>
+      <Notes subject={WORKSPACE} notes={notes} />
+    </>
+  );
+}
+
 // A crate or package as a whole: its modules' files and its own notes.
 function GroupProperties({ name, workspace, notes }) {
   const members = workspace.modules.filter((module) => module.crate_name === name);
@@ -329,19 +342,22 @@ function BehaviourProperties({ element, workspace, elements, onSelect, onSelectE
   );
 }
 
-// The sidebar showing what is focused: a module of the workspace (`moduleId`),
-// a crate or package (`group`, by name), or an element of the behaviour map
-// (`element`). `onSelect(id)` shows a module, `onSelectElement(id)` an element
-// of the behaviour map.
-export default function Properties({ moduleId, group, element, workspace, notes, elements, onSelect, onSelectElement, onClose }) {
+// The sidebar showing what is focused: the workspace as a whole (`whole`, named
+// by its `folder`), a module of the workspace (`moduleId`), a crate or package
+// (`group`, by name), or an element of the behaviour map (`element`).
+// `onSelect(id)` shows a module, `onSelectElement(id)` an element of the
+// behaviour map.
+export default function Properties({ whole, folder, moduleId, group, element, workspace, notes, elements, onSelect, onSelectElement, onClose }) {
   // A participant of the behaviour map is a module, shown as one.
   const id = element ? (element.kind === "participant" ? element.id : null) : moduleId;
   const module = workspace.modules.find((candidate) => candidate.id === id);
-  if (!module && !group && !element) return null;
+  if (!whole && !module && !group && !element) return null;
   return (
     <aside className="properties" aria-label="Properties">
       <button className="properties-close" type="button" aria-label="Close" onClick={onClose}>×</button>
-      {group
+      {whole
+        ? <WorkspaceProperties folder={folder} notes={notes} />
+        : group
         ? <GroupProperties key={group} name={group} workspace={workspace} notes={notes} />
         : module
           ? <ModuleProperties key={module.id} module={module} workspace={workspace} notes={notes} />

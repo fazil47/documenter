@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import cytoscape from "cytoscape";
 import elk from "cytoscape-elk";
 
-import { routes } from "./api.js";
+import { routes, WORKSPACE } from "./api.js";
 import LanguageIcon from "./LanguageIcon.jsx";
 import Properties from "./Properties.jsx";
 import { behaviourElements, boxId, boxName, graphElements, shownModule } from "./graph.js";
@@ -466,6 +466,7 @@ export default function GraphPage({ workspace, notes, folder }) {
         </form>
         <button type="button" onClick={() => graphRef.current?.animate(fullView(graphRef.current), cameraMove)}>Fit</button>
         <button type="button" onClick={resetLayout}>Reset layout</button>
+        <button className={focus === WORKSPACE ? "toggle active" : "toggle"} type="button" aria-pressed={focus === WORKSPACE} onClick={() => focusOn(focus === WORKSPACE ? null : WORKSPACE)}>Notes</button>
       </header>
       {workspace.warnings.length > 0 && (
         <div className="warning-strip">{workspace.warnings.length} analysis warning(s)</div>
@@ -488,6 +489,8 @@ export default function GraphPage({ workspace, notes, folder }) {
         ))}
         {focus && (
           <Properties
+            whole={focus === WORKSPACE}
+            folder={folder}
             moduleId={view === "modules" && !group ? focus : null}
             group={group}
             element={view === "behaviour" ? elements.find((element) => element.data.id === focus)?.data : null}

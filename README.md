@@ -78,7 +78,8 @@ documenter path lsp watch       # the shortest chain of dependencies between two
 
 A module can also be named by its file, such as `documenter/src/server.rs`.
 Each command takes `--root` like `documenter serve`. A module's notes folder is
-listed by `documenter module`, so an agent can read or add notes there.
+listed by `documenter module`, and the workspace's own by `documenter modules`,
+so an agent can read or add notes there.
 
 ### Zed
 
@@ -95,12 +96,14 @@ code actions menu (`Cmd+.` on macOS or `Ctrl+.` on Windows/Linux).
 
 ## Documentation layout
 
-Every module, and every crate or package as a whole, can have notes: rough
-Markdown for sketching out thoughts while reading the code. They are personal,
-so they live outside the repository, in a folder per workspace and module:
+Every module, every crate or package as a whole, and the workspace itself can
+have notes: rough Markdown for sketching out thoughts while reading the code.
+They are personal, so they live outside the repository, in a folder per
+workspace and module:
 
 ```text
 ~/.documenter/notes/<workspace>/<crate>/<module_path>/<note>.md
+~/.documenter/notes/<workspace>/<note>.md        # about the whole workspace
 ```
 
 `<workspace>` is the workspace's absolute path with each `/` replaced by `-`
@@ -136,6 +139,8 @@ test files, in a folder tree like an editor's explorer, each opening in the
 source view), and its notes; an element
 of the Behaviour view shows its specification. Clicking a crate's or package's
 box focuses it as a whole, with all its modules' files and its own notes.
+**Notes** in the top bar shows the notes about the workspace as a whole, about
+no one module; the API names their subject `*`.
 The camera stays where it is; **Fit** shows the whole graph, and search brings
 the module it finds into view. Escape, the sidebar's close button, clicking the
 background, or the browser's back button leave focus. Dragging with the right
