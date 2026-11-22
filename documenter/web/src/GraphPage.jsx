@@ -353,15 +353,18 @@ export default function GraphPage({ workspace, notes, folder }) {
     };
     // The wheel zooms with shift held too, so zooming between pans needs no
     // letting go. Browsers turn a shifted wheel sideways, and Cytoscape zooms
-    // only on vertical movement, so the event reaches it reading as vertical.
+    // only on vertical movement, so the event reaches it reading as vertical:
+    // swapped on the way down, at the stage, since Cytoscape's own listener
+    // captures on the container itself and was added first.
+    const stage = container.parentElement;
     const wheeled = (event) => {
-      if (!event.shiftKey || event.deltaY !== 0 || event.deltaX === 0) return;
+      if (!event.shiftKey || event.deltaY !== 0 || event.deltaX === 0 || !container.contains(event.target)) return;
       Object.defineProperty(event, "deltaY", { value: event.deltaX });
       Object.defineProperty(event, "deltaX", { value: 0 });
     };
     // Before Cytoscape's own handlers, so a shift press never grabs a node.
     container.addEventListener("mousedown", pressed, true);
-    container.addEventListener("wheel", wheeled, true);
+    stage.addEventListener("wheel", wheeled, true);
     window.addEventListener("mousemove", moved);
     window.addEventListener("mouseup", released);
     // A release outside the window never arrives; leaving it ends the press.
@@ -396,7 +399,7 @@ export default function GraphPage({ workspace, notes, folder }) {
     scheme.addEventListener("change", restyle);
     return () => {
       container.removeEventListener("mousedown", pressed, true);
-      container.removeEventListener("wheel", wheeled, true);
+      stage.removeEventListener("wheel", wheeled, true);
       window.removeEventListener("mousemove", moved);
       window.removeEventListener("mouseup", released);
       window.removeEventListener("blur", ended);
