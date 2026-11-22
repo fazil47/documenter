@@ -2,7 +2,7 @@
 
 import { Context, KEYMAP, pasteValues } from "./commands.js";
 import { insertKey } from "./insert.js";
-import { submitPrompt } from "./prompt.js";
+import { commandCompletions, submitPrompt } from "./prompt.js";
 import { keyCharacter } from "./keys.js";
 import { caret, from, isForward, normalize, point, putCursor, signature, to } from "./selection.js";
 import { Text } from "./text.js";
@@ -40,12 +40,18 @@ export class Engine {
     this.visibleLines = undefined;
     this.labels = undefined;
     this.syntax = undefined;
+    // Commands the page adds to the `:` command line, as `{ name, complete(text) }`;
+    // running one emits `{ type: "page", name, args }`.
+    this.pageCommands = [];
+    // The text as of the last key, for completing a page command's arguments.
+    this.text = "";
     // Selections that `A-o` expanded from, for `A-i` to retrace.
     this.objectSelections = [];
   }
 
-  // `snapshot` is `{ text, selections, fileName, pageLines, visibleLines, syntax }`,
-  // with selections in Pierre's shape and `syntax(text)` returning a syntax tree.
+  // `snapshot` is `{ text, selections, fileName, pageLines, visibleLines, syntax,
+  // commands }`, with selections in Pierre's shape, `syntax(text)` returning a
+  // syntax tree, and `commands` the page's own (see `pageCommands`).
   handleKey(key, snapshot, { replaying = false } = {}) {
     this.message = undefined;
     // Expansions belong to one file's tree.
@@ -54,6 +60,8 @@ export class Engine {
     this.pageLines = snapshot.pageLines ?? this.pageLines;
     this.visibleLines = snapshot.visibleLines;
     this.syntax = snapshot.syntax;
+    this.pageCommands = snapshot.commands ?? [];
+    this.text = snapshot.text;
     if (this.recording) {
       // Where this command's keys begin, for `Q` to stop before them.
       if (this.pending.raw.length === 0) this.recording.commandStart = this.recording.keys.length;
@@ -151,6 +159,19 @@ export class Engine {
       this.prompt = undefined;
       return this.status(true);
     }
+    // Tab fills in the next completion of what was typed, cycling through them.
+    if (key === "Tab" && prompt.kind === "command") {
+      const typed = prompt.typed ?? prompt.text;
+      const { start, items } = commandCompletions(typed, this.pageCommands, this.text);
+      if (items.length > 0) {
+        prompt.typed = typed;
+        prompt.choice = ((prompt.choice ?? -1) + 1) % items.length;
+        prompt.text = typed.slice(0, start) + items[prompt.choice];
+      }
+      return this.status(true);
+    }
+    prompt.typed = undefined;
+    prompt.choice = undefined;
     if (key === "Enter") {
       this.prompt = undefined;
       const cx = new Context(this, text, selection, { count: prompt.count, register: prompt.register });
@@ -258,7 +279,7 @@ export class Engine {
       handled,
       mode: this.mode,
       pending: keys,
-      prompt: this.prompt ? { label: PROMPT_LABELS[this.prompt.kind], text: this.prompt.text } : undefined,
+      prompt: this.prompt && this.promptStatus(),
       message: this.message,
       recording: this.recording?.register,
       // Labels still matching what was typed, as positions and the letters left to type.
@@ -266,6 +287,17 @@ export class Engine {
         .filter((target) => target.label.startsWith(this.labels.typed))
         .map((target) => ({ line: target.line, character: target.character, text: target.label.slice(this.labels.typed.length) })),
     };
+  }
+
+  // The prompt's label and text, and for the command line the completions of
+  // what was typed, with the one Tab filled in as `choice`.
+  promptStatus() {
+    const { kind, text, typed, choice } = this.prompt;
+    const status = { label: PROMPT_LABELS[kind], text };
+    if (kind !== "command") return status;
+    const { items } = commandCompletions(typed ?? text, this.pageCommands, this.text);
+    if (items.length === 0) return status;
+    return { ...status, completions: items, choice };
   }
 
   register(name) {

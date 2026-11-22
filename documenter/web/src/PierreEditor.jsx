@@ -30,6 +30,13 @@ function HelixStatus({ status, children }) {
   return (
     <footer className={`helix-status helix-${mode}`}>
       <span className="helix-mode">{MODE_LABELS[mode]}</span>
+      {prompt?.completions && (
+        <ul className="helix-completions" aria-label="Completions">
+          {prompt.completions.map((item, index) => (
+            <li key={item} className={index === prompt.choice ? "chosen" : ""}>{item}</li>
+          ))}
+        </ul>
+      )}
       {prompt ? (
         <span className="helix-prompt">{prompt.label}{prompt.text}<span className="helix-prompt-cursor" /></span>
       ) : (
@@ -46,7 +53,8 @@ function HelixStatus({ status, children }) {
 // with Helix's status line while `helixEnabled`. Pierre edits while `editing`;
 // ending the edit session hands the final file to `onEditComplete`. The page
 // gets the editor through `onEditor` (undefined while detached) and Helix's
-// actions through `actionsRef`; `onCommand` runs Helix's commands, and
+// actions through `actionsRef`; `onCommand` runs Helix's commands, including
+// the page's own `commands` on the `:` line (see `HelixState.handleKey`), and
 // `statusExtra` shows in the status line.
 export default function PierreEditor({
   file,
@@ -59,6 +67,7 @@ export default function PierreEditor({
   onCommand,
   actionsRef,
   statusExtra,
+  commands,
 }) {
   const [editor, setEditor] = useState(undefined);
   const [frame, setFrame] = useState(null);
@@ -83,7 +92,7 @@ export default function PierreEditor({
     return onEditComplete?.(event) ?? "reject";
   }, [onEditComplete]);
 
-  const [helixStatus, actions] = useHelix({ editor, container: frame, enabled: helixEnabled, fileName: file?.name, onCommand });
+  const [helixStatus, actions] = useHelix({ editor, container: frame, enabled: helixEnabled, fileName: file?.name, onCommand, commands });
   if (actionsRef) actionsRef.current = actions;
 
   return (

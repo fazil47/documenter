@@ -16,6 +16,19 @@ function caretOffset(editor, text) {
   return lines.slice(0, line).reduce((offset, each) => offset + each.length + 1, 0) + Math.min(character, lines[line]?.length ?? 0);
 }
 
+// The drawings `text` embeds, by name: `![Title](name.svg)` gives `name`.
+function embeddedDrawings(text) {
+  return [...new Set([...text.matchAll(/!\[[^\]]*\]\(([\w-]+)\.svg\)/gu)].map((match) => match[1]))];
+}
+
+// The note's own commands on Helix's `:` line: `:insert-drawing <name>` makes a
+// drawing at the caret and opens it, as Insert drawing does, and
+// `:edit-drawing <name>` opens one the note embeds, completing its name.
+const NOTE_COMMANDS = [
+  { name: "insert-drawing" },
+  { name: "edit-drawing", complete: embeddedDrawings },
+];
+
 function DrawingDialog({ onClose, onCreate, busy, error }) {
   const [name, setName] = useState("");
   return (
@@ -50,6 +63,7 @@ export default function NotePage({ moduleId, filename, folder, workspaceRevision
   const [settingsError, setSettingsError] = useState("");
   const [helixEnabled, toggleHelixSetting] = useHelixSetting(setSettingsError);
   const [editor, setEditor] = useState(undefined);
+  const helixActions = useRef(undefined);
   // Set when the page leaves on purpose, so it does not ask whether to.
   const leaving = useRef(false);
   const seenWorkspaceRevision = useRef(workspaceRevision);
@@ -108,8 +122,29 @@ export default function NotePage({ moduleId, filename, folder, workspaceRevision
     window.location.assign(routes.graph({ focus: moduleId }));
   }, [moduleId]);
 
+  // Saves the note if it needs it, then opens one of its drawings.
+  const openDrawing = useCallback(async (drawing) => {
+    if (sync.dirty && !(await saveContent())) return;
+    leaving.current = true;
+    window.location.assign(routes.drawing(moduleId, drawing, { from: filename }));
+  }, [sync, saveContent, moduleId, filename]);
+
+  // The latest `createDrawing`, which reads this render's state.
+  const createDrawingRef = useRef(undefined);
+
   // Returns an error for the Helix status line when the command cannot run.
   const onHelixCommand = useCallback((command) => {
+    if (command.type === "page") {
+      const name = command.args.join(" ").replace(/\.svg$/iu, "");
+      if (!name) return `usage: :${command.name} <name>`;
+      if (command.name === "insert-drawing") {
+        createDrawingRef.current(name, (message) => helixActions.current?.notify(message, true));
+        return undefined;
+      }
+      if (!embeddedDrawings(sync.content).includes(name)) return `this note has no drawing named ${name}`;
+      openDrawing(`${name}.svg`);
+      return undefined;
+    }
     if (command.type === "write") {
       if (!command.quit) saveContent();
       else if (!sync.dirty) leave();
@@ -123,12 +158,13 @@ export default function NotePage({ moduleId, filename, folder, workspaceRevision
       return "notes have no language server";
     }
     return undefined;
-  }, [sync, saveContent, leave]);
+  }, [sync, saveContent, leave, openDrawing]);
 
   useEffect(() => {
     const keydown = (event) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-      if (event.key === "Enter") {
+      // Cmd+E as in Obsidian, or Cmd+Enter.
+      if (event.key === "Enter" || event.key.toLowerCase() === "e") {
         event.preventDefault();
         event.stopPropagation();
         setMode((current) => (current === "source" ? "preview" : "source"));
@@ -153,7 +189,8 @@ export default function NotePage({ moduleId, filename, folder, workspaceRevision
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [sync]);
 
-  async function createDrawing(name) {
+  // Errors go to the dialog, or to `fail` when it is a Helix command's.
+  async function createDrawing(name, fail = setDrawingError) {
     setDrawingBusy(true);
     setDrawingError("");
     const saved = dirty ? await saveContent() : document;
@@ -178,10 +215,11 @@ export default function NotePage({ moduleId, filename, folder, workspaceRevision
       if (!withDrawing) throw new Error("Drawing was created, but its Markdown link could not be saved.");
       window.location.assign(routes.drawing(moduleId, drawing.filename, { from: filename }));
     } catch (reason) {
-      setDrawingError(reason.message);
+      fail(reason.message);
       setDrawingBusy(false);
     }
   }
+  createDrawingRef.current = createDrawing;
 
   if (!document && error) {
     return <main className="centered-state"><h1>Note unavailable</h1><p>{error}</p></main>;
@@ -223,6 +261,8 @@ export default function NotePage({ moduleId, filename, folder, workspaceRevision
             onEditor={setEditor}
             helixEnabled={helixEnabled}
             onCommand={onHelixCommand}
+            commands={NOTE_COMMANDS}
+            actionsRef={helixActions}
           />
         )
       ) : (

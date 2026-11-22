@@ -180,8 +180,11 @@ extension directory and Cargo package are named `documenter_zed`; reinstall a
 previous dev extension from this directory after updating an older checkout.
 
 Notes have **Source** and **Preview** modes; Source edits the Markdown in the
-source pages' editor, Helix mode included. `Cmd+Enter` on macOS or
-`Ctrl+Enter` on Windows/Linux toggles them. The visible **Save** button and
+source pages' editor, Helix mode included. `Cmd+E` (as in Obsidian) or
+`Cmd+Enter` on macOS, and `Ctrl+E` or `Ctrl+Enter` on Windows/Linux, toggle
+them. In Helix mode a note's `:` command line also has `:insert-drawing <name>`,
+which makes a drawing at the caret and opens it, and `:edit-drawing <name>`,
+which opens one the note embeds. The visible **Save** button and
 `Cmd+S`/`Ctrl+S` save note or drawing changes. External changes refresh live;
 dirty editors keep their local text and report a conflict instead of overwriting
 disk content.
@@ -196,7 +199,9 @@ setting is saved in `~/.config/documenter/settings.json` (or under
 `$XDG_CONFIG_HOME`), so it survives restarts. It supports normal, insert, and select
 modes, counts, registers, macros, `.` repeat, search, multiple selections, match
 mode (`m`), `gw` jump labels, and a `:` command line (`:w`, `:q`, `:wq`,
-`:reload`, `:sort`, and more).
+`:reload`, `:sort`, and more) whose completions show as you type; `Tab` fills
+in the next one, completing command names and, for `:edit-drawing`, the
+note's drawings.
 
 Helix's language-server goto keys use rust-analyzer in Rust files and
 TypeScript 7's built-in server (`tsc --lsp`) in JavaScript and TypeScript

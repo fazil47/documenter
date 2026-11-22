@@ -51,7 +51,7 @@ function applyEdits(value, edits) {
 }
 
 // Mirrors the adapter: applies results, keeps undo history, and replays keys.
-function editor(marked, { clipboard = "", syntax } = {}) {
+function editor(marked, { clipboard = "", syntax, commands } = {}) {
   const { value, ranges } = parse(marked);
   const text = new Text(value);
   const doc = {
@@ -71,7 +71,7 @@ function editor(marked, { clipboard = "", syntax } = {}) {
     }
     if (result.selections) doc.selections = result.selections;
   };
-  const snapshot = () => ({ text: doc.value, selections: doc.selections, fileName: "src/lib.rs", pageLines: 4, visibleLines: { first: 0, last: 100 }, syntax });
+  const snapshot = () => ({ text: doc.value, selections: doc.selections, fileName: "src/lib.rs", pageLines: 4, visibleLines: { first: 0, last: 100 }, syntax, commands });
   const press = (key, replaying = false) => {
     const result = helix.handleKey(key, snapshot(), { replaying });
     doc.last = result;
@@ -422,10 +422,36 @@ describe("command line", () => {
 
   it("shows the prompt while typing and reports unknown commands", () => {
     const session = editor("⟨a⟩").keys(":wr");
-    expect(session.doc.last.prompt).toEqual({ label: ":", text: "wr" });
+    expect(session.doc.last.prompt).toEqual({ label: ":", text: "wr", completions: ["write", "write-quit"], choice: undefined });
     session.keys("<Backspace><Backspace><Backspace>");
     expect(session.doc.last.prompt).toBeUndefined();
     expect(editor("⟨a⟩").keys(":nope<Enter>").doc.last.message.error).toBe(true);
+  });
+
+  it("completes command names with Tab, cycling, and editing starts over", () => {
+    const session = editor("⟨a⟩").keys(":wr<Tab>");
+    expect(session.doc.last.prompt).toMatchObject({ text: "write", completions: ["write", "write-quit"], choice: 0 });
+    session.keys("<Tab>");
+    expect(session.doc.last.prompt).toMatchObject({ text: "write-quit", choice: 1 });
+    session.keys("<Tab>");
+    expect(session.doc.last.prompt.text).toBe("write");
+    session.keys("<Backspace>");
+    expect(session.doc.last.prompt).toMatchObject({ text: "writ", completions: ["write", "write-quit"], choice: undefined });
+    expect(editor("⟨a⟩").keys(":zz<Tab>").doc.last.prompt).toEqual({ label: ":", text: "zz" });
+  });
+
+  it("runs and completes the page's own commands", () => {
+    const commands = [
+      { name: "insert-drawing" },
+      { name: "edit-drawing", complete: (text) => text.match(/\w+(?=\.svg)/gu) ?? [] },
+    ];
+    const text = "⟨!⟩[A](flow.svg) ![B](frame.svg) ![C](other.svg)";
+    expect(editor(text, { commands }).keys(":ins<Tab>").doc.last.prompt.text).toBe("insert-drawing");
+    const session = editor(text, { commands }).keys(":edit-drawing f<Tab>");
+    expect(session.doc.last.prompt).toMatchObject({ text: "edit-drawing flow", completions: ["flow", "frame"] });
+    session.keys("<Enter>");
+    expect(session.doc.last.command).toEqual({ type: "page", name: "edit-drawing", args: ["flow"] });
+    expect(editor("⟨a⟩").keys(":insert-drawing x<Enter>").doc.last.message.error).toBe(true);
   });
 });
 

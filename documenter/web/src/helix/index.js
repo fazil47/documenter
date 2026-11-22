@@ -14,8 +14,9 @@ export class HelixState {
     return this.#engine.mode;
   }
 
-  // `snapshot` is `{ text, selections, fileName, pageLines, visibleLines, syntax }`
-  // with Pierre selections and `syntax` from `loadSyntax`. Results list the
+  // `snapshot` is `{ text, selections, fileName, pageLines, visibleLines, syntax,
+  // commands }` with Pierre selections, `syntax` from `loadSyntax`, and the
+  // page's own `:` commands as `{ name, complete(text) }`. Results list the
   // primary selection last, as Pierre does.
   handleKey(key, snapshot, options) {
     return this.#engine.handleKey(key, snapshot, options);

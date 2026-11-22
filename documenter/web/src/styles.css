@@ -206,7 +206,7 @@ input:focus, textarea:focus { border-color: var(--focus); box-shadow: 0 0 0 3px 
   --diffs-bg-caret-override: var(--caret);
 }
 button.toggle.active { color: var(--on-accent); background: var(--toggle-active); border-color: var(--toggle-active); }
-.helix-status { display: flex; align-items: center; gap: 0.8rem; min-height: 1.9rem; padding: 0.2rem 0.8rem; background: var(--chrome); border-top: 1px solid var(--border); font-family: "IBM Plex Mono", monospace; font-size: 0.8rem; color: var(--text-soft); }
+.helix-status { position: relative; display: flex; align-items: center; gap: 0.8rem; min-height: 1.9rem; padding: 0.2rem 0.8rem; background: var(--chrome); border-top: 1px solid var(--border); font-family: "IBM Plex Mono", monospace; font-size: 0.8rem; color: var(--text-soft); }
 .helix-mode { min-width: 2.6rem; padding: 0.05rem 0.4rem; text-align: center; font-weight: 700; color: var(--on-accent); background: var(--link); border-radius: 4px; }
 .helix-insert .helix-mode { background: #9be29b; }
 .helix-select .helix-mode { background: var(--accent); }
@@ -228,6 +228,8 @@ button.toggle.active { color: var(--on-accent); background: var(--toggle-active)
 .picker-list code, .picker-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "IBM Plex Mono", monospace; font-size: 0.8rem; }
 .picker-list code { color: var(--link); }
 .picker-list span { color: var(--text-soft); }
+.helix-completions { position: absolute; bottom: 100%; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 0.2rem 1.2rem; max-height: 9rem; overflow-y: auto; margin: 0; padding: 0.4rem 0.8rem; list-style: none; background: var(--chrome); border-top: 1px solid var(--border); }
+.helix-completions .chosen { color: var(--on-accent); background: var(--link); border-radius: 3px; }
 .helix-pending { min-width: 3rem; text-align: right; color: var(--text); }
 
 .drawing-toolbar .drawing-name { margin-right: auto; font-family: "IBM Plex Mono", monospace; font-size: 0.82rem; color: var(--text-muted); }

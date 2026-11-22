@@ -58,6 +58,22 @@ function sortSelections(cx, reverse) {
   replaceEach(cx, (_, index) => values[index]);
 }
 
+// What the `:` command line's last word completes to (`items`, each replacing
+// `input` from `start`): a command's name for the first word, and after a
+// page's own command (see `Engine.pageCommands`), what it offers for `text`.
+export function commandCompletions(input, pageCommands, text) {
+  const start = input.length - input.match(/\S*$/u)[0].length;
+  const prefix = input.slice(start);
+  const [name] = input.slice(0, start).trim().split(/\s+/u);
+  if (!name) {
+    const names = [...Object.keys(COMMANDS), ...pageCommands.map((command) => command.name)];
+    return { start, items: names.filter((each) => each.startsWith(prefix)).sort() };
+  }
+  const command = pageCommands.find((each) => each.name === name);
+  const items = command?.complete?.(text) ?? [];
+  return { start, items: items.filter((each) => each.startsWith(prefix)) };
+}
+
 function runCommand(cx, input) {
   const [name, ...args] = input.trim().split(/\s+/u);
   if (!name) return;
@@ -68,6 +84,10 @@ function runCommand(cx, input) {
   const command = ALIASES[name] ?? name;
   if (command === "shell" || command.startsWith("pipe") || command.startsWith("insert-output") || command.startsWith("append-output")) {
     NEEDS_SHELL(cx);
+    return;
+  }
+  if (cx.state.pageCommands.some((each) => each.name === command)) {
+    cx.command({ type: "page", name: command, args });
     return;
   }
   const run = COMMANDS[command];
