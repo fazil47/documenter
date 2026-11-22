@@ -351,8 +351,17 @@ export default function GraphPage({ workspace, notes, folder }) {
     const released = (event) => {
       if (event.button === 0) ended();
     };
+    // The wheel zooms with shift held too, so zooming between pans needs no
+    // letting go. Browsers turn a shifted wheel sideways, and Cytoscape zooms
+    // only on vertical movement, so the event reaches it reading as vertical.
+    const wheeled = (event) => {
+      if (!event.shiftKey || event.deltaY !== 0 || event.deltaX === 0) return;
+      Object.defineProperty(event, "deltaY", { value: event.deltaX });
+      Object.defineProperty(event, "deltaX", { value: 0 });
+    };
     // Before Cytoscape's own handlers, so a shift press never grabs a node.
     container.addEventListener("mousedown", pressed, true);
+    container.addEventListener("wheel", wheeled, true);
     window.addEventListener("mousemove", moved);
     window.addEventListener("mouseup", released);
     // A release outside the window never arrives; leaving it ends the press.
@@ -387,6 +396,7 @@ export default function GraphPage({ workspace, notes, folder }) {
     scheme.addEventListener("change", restyle);
     return () => {
       container.removeEventListener("mousedown", pressed, true);
+      container.removeEventListener("wheel", wheeled, true);
       window.removeEventListener("mousemove", moved);
       window.removeEventListener("mouseup", released);
       window.removeEventListener("blur", ended);
