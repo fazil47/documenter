@@ -238,10 +238,15 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
         paths.sort();
         paths.dedup();
         spec.imports = paths;
-        if !spec.participants.is_empty() || model.states.is_empty() {
+        if !spec.participants.is_empty() {
             continue;
         }
-        let children = machine_children(model, imports, &read, &mut BTreeSet::new());
+        let children = owned_children(model, imports, |path| read.contains_key(path));
+        // A model with no states that owns nothing is no machine: a checking
+        // harness that composes the others, say.
+        if model.states.is_empty() && children.is_empty() {
+            continue;
+        }
         spec.machine = Some(Machine {
             states: model.states.clone(),
             initial: model.initial.clone(),
@@ -260,79 +265,40 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
     }
 }
 
-/// Each Quint model by path, with its imports as `(name, path)`.
-type ReadModels = std::collections::BTreeMap<String, (machine::Model, Vec<(String, String)>)>;
-
-/// The machines `model` contains (see `Child`): those it imports and calls
-/// actions of. A module it uses that has no states of its own only wires
-/// machines together, so it is looked through: the machines it contains are
-/// `model`'s, in the place the module has in `model`.
-fn machine_children(
+/// The machines `model` owns (see `Child`): those it creates, by calling
+/// their `create`, each in the state its creating transition enters.
+fn owned_children(
     model: &machine::Model,
     imports: &[(String, String)],
-    read: &ReadModels,
-    seen: &mut BTreeSet<String>,
+    known: impl Fn(&str) -> bool,
 ) -> Vec<Child> {
-    let mut children = Vec::new();
-    for (alias, path) in imports {
-        let Some((child, child_imports)) = read.get(path) else {
-            continue;
-        };
-        let called = model
-            .calls
-            .iter()
-            .any(|(name, member)| name == alias && child.actions.contains(member));
-        if !called || !seen.insert(path.clone()) {
-            continue;
-        }
-        let state = home_state(model, alias, child);
-        if child.states.is_empty() {
-            for inner in machine_children(child, child_imports, read, seen) {
-                children.push(Child {
-                    path: inner.path,
-                    state: state.clone(),
-                });
-            }
-        } else {
-            children.push(Child {
-                path: path.clone(),
-                state,
-            });
-        }
-    }
-    children
+    imports
+        .iter()
+        .filter(|(alias, path)| {
+            known(path) && model.calls.contains(&(alias.clone(), "create".to_owned()))
+        })
+        .map(|(alias, path)| Child {
+            path: path.clone(),
+            state: creation_state(model, alias),
+        })
+        .collect()
 }
 
-/// The state of `parent` that the child it imports as `alias` lives in (see
-/// `Child`): where the events using the child's actions leave the parent,
-/// other than states nothing leaves, if that is one state.
-fn home_state(parent: &machine::Model, alias: &str, child: &machine::Model) -> Option<String> {
-    let used = |mentions: &std::collections::BTreeSet<(String, String)>| {
-        mentions.iter().any(|(name, member)| {
-            name == alias
-                && child.actions.contains(member)
-                && !matches!(member.as_str(), "init" | "keep")
-        })
-    };
-    let ends = parent
-        .states
-        .iter()
-        .filter(|state| {
-            !parent
-                .transitions
-                .iter()
-                .any(|(from, to, _, _)| from == *state && to != *state)
-        })
-        .collect::<Vec<_>>();
+/// The state `model` is in once it has created the machine it imports as
+/// `alias`: the one its creating transitions enter, when they all enter the
+/// same. None when its own `create` creates it, or a transition that can
+/// happen in any state does, so it belongs to `model` as a whole.
+fn creation_state(model: &machine::Model, alias: &str) -> Option<String> {
+    let created = (alias.to_owned(), "create".to_owned());
     let mut states = BTreeSet::new();
-    for (after, _) in parent.uses.iter().filter(|(_, mentions)| used(mentions)) {
-        states.extend(
-            after
-                .as_ref()?
-                .iter()
-                .filter(|state| !ends.contains(state))
-                .cloned(),
-        );
+    for (action, after, mentions) in &model.uses {
+        if !mentions.contains(&created) {
+            continue;
+        }
+        if action == "create" {
+            return None;
+        }
+        states.extend(after.as_ref()?.iter().cloned());
     }
     let mut states = states.into_iter();
     match (states.next(), states.next()) {
@@ -403,28 +369,25 @@ mod tests {
     }
 
     #[test]
-    fn places_a_child_machine_in_the_state_its_container_uses_it_in() {
-        let child = machine::read(
-            "module door {\n  type DoorState = Shut | Open\n  var doorState: DoorState\n  action init = doorState' = Shut\n  action swing = doorState' = Open\n}\n",
-        );
-        let parent = |body: &str| {
+    fn places_a_created_machine_in_the_state_its_creating_transition_enters() {
+        let house = |body: &str| {
             machine::read(&format!(
-                "module house {{\n  import door as door from \"./door\"\n  type HouseState = Empty | Lived | Gone\n  var houseState: HouseState\n  action init = all {{ houseState' = Empty, door::init }}\n{body}\n}}\n"
+                "module house {{\n  import door as door from \"./door\"\n  type HouseState = Empty | Lived\n  var houseState: HouseState\n  action init = all {{ houseState' = Empty, door::init }}\n{body}\n}}\n"
             ))
         };
-        // Entered and used in Lived: the door lives there; Gone, which nothing leaves, does not count.
-        let lived = parent(
-            "  action moveIn = all { houseState == Empty, houseState' = Lived, door::swing }\n  action knock = all { houseState == Lived, houseState' = Lived, door::swing }\n  action burn = all { houseState == Lived, houseState' = Gone, door::swing }\n  action stay = all { houseState == Gone, houseState' = Gone }",
+        // Moving in creates the door: it lives in Lived, however often it is used later.
+        let lived = house(
+            "  action moveIn = all { houseState == Empty, houseState' = Lived, door::create }\n  action knock = all { houseState' = houseState, door::swing }",
         );
-        assert_eq!(home_state(&lived, "door", &child).as_deref(), Some("Lived"));
-        // Used whatever the house's state: the door belongs to the whole house.
-        let anywhere = parent("  action knock = all { houseState' = houseState, door::swing }");
-        assert_eq!(home_state(&anywhere, "door", &child), None);
-        // Used in two states that both go on: the whole house too.
-        let both = parent(
-            "  action moveIn = all { houseState == Empty, houseState' = Lived, door::swing }\n  action leave = all { houseState == Lived, houseState' = Empty, door::swing }",
-        );
-        assert_eq!(home_state(&both, "door", &child), None);
+        assert_eq!(creation_state(&lived, "door").as_deref(), Some("Lived"));
+        // Created by the house's own constructor: the door belongs to the whole house.
+        let built = house("  action create = all { houseState' = Empty, door::create }");
+        assert_eq!(creation_state(&built, "door"), None);
+        // Only creating makes an owner: using a door is not owning it.
+        let visitor = house("  action knock = all { houseState' = houseState, door::swing }");
+        let imports = [("door".to_owned(), "src/quint/door.qnt".to_owned())];
+        assert!(owned_children(&visitor, &imports, |_| true).is_empty());
+        assert_eq!(owned_children(&lived, &imports, |_| true).len(), 1);
     }
 
     #[test]

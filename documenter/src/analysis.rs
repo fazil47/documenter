@@ -487,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn looks_through_modules_without_states_for_the_machines_they_contain() {
+    fn nests_machines_by_who_creates_them() {
         let temp = tempdir().unwrap();
         fs::write(
             temp.path().join("Cargo.toml"),
@@ -496,41 +496,54 @@ mod tests {
         .unwrap();
         fs::create_dir_all(temp.path().join("src/quint")).unwrap();
         fs::write(temp.path().join("src/lib.rs"), "").unwrap();
-        // The app runs a hub, which has no states and only drives a door.
+        // Starting the app creates a hub, a container with no states, which creates a door.
         fs::write(
             temp.path().join("src/quint/app.qnt"),
             "module app {\n  import hub as hub from \"./hub\"\n  type AppState = Off | On\n  var appState: AppState\n  \
              action init = all { appState' = Off, hub::init }\n  \
-             action start = all { appState == Off, appState' = On, hub::open }\n  \
-             action poke = all { appState == On, appState' = On, hub::open }\n  \
-             action stop = all { appState == On, appState' = Off }\n}\n",
+             action start = all { appState == Off, appState' = On, hub::create }\n  \
+             action poke = all { appState == On, appState' = On, hub::open }\n}\n",
         )
         .unwrap();
         fs::write(
             temp.path().join("src/quint/hub.qnt"),
-            "module hub {\n  import door as door from \"./door\"\n  action init = door::init\n  action open = door::swing\n}\n",
+            "module hub {\n  import door as door from \"./door\"\n  action init = door::init\n  \
+             action create = door::create\n  action open = door::swing\n}\n",
         )
         .unwrap();
         fs::write(
             temp.path().join("src/quint/door.qnt"),
-            "module door {\n  type DoorState = Shut | Open\n  var doorState: DoorState\n  \
-             action init = doorState' = Shut\n  action swing = doorState' = Open\n}\n",
+            "module door {\n  type DoorState = None | Shut | Open\n  var doorState: DoorState\n  \
+             action init = doorState' = None\n  action create = doorState' = Shut\n  action swing = doorState' = Open\n}\n",
+        )
+        .unwrap();
+        // A harness composing everything for checks owns nothing.
+        fs::write(
+            temp.path().join("src/quint/checks.qnt"),
+            "module checks {\n  import app as app from \"./app\"\n  import door as door from \"./door\"\n  \
+             action init = app::init\n  val invariant = true\n}\n",
         )
         .unwrap();
 
         let workspace = Workspace::load(temp.path()).unwrap();
-        let spec = |name: &str| {
+        let machine = |name: &str| {
             workspace
                 .state_models("sample")
                 .iter()
                 .find(|spec| spec.path().ends_with(name))
                 .unwrap()
+                .machine
+                .as_ref()
         };
-        let children = &spec("app.qnt").machine.as_ref().unwrap().children;
-        assert_eq!(children.len(), 1);
-        assert_eq!(children[0].path, "src/quint/door.qnt");
-        assert_eq!(children[0].state.as_deref(), Some("On"));
-        assert!(spec("hub.qnt").machine.is_none());
+        let app = &machine("app.qnt").unwrap().children;
+        assert_eq!(app.len(), 1);
+        assert_eq!(app[0].path, "src/quint/hub.qnt");
+        assert_eq!(app[0].state.as_deref(), Some("On"));
+        let hub = machine("hub.qnt").unwrap();
+        assert!(hub.states.is_empty());
+        assert_eq!(hub.children[0].path, "src/quint/door.qnt");
+        assert_eq!(hub.children[0].state, None);
+        assert!(machine("checks.qnt").is_none());
     }
 
     #[test]

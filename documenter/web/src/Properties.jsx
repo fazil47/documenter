@@ -312,14 +312,16 @@ function MachineStructure({ path, workspace, onOpenMachine }) {
   );
   return (
     <>
-      <Section title="States">
-        <ul className="plain-list">
-          {machine.states.map((state) => <li key={state}>{state}{state === machine.initial && " (initial)"}</li>)}
-        </ul>
-      </Section>
+      {machine.states.length > 0 && (
+        <Section title="States">
+          <ul className="plain-list">
+            {machine.states.map((state) => <li key={state}>{state}{state === machine.initial && " (initial)"}</li>)}
+          </ul>
+        </Section>
+      )}
       {container && <Section title="Inside"><p>{open(container)}</p></Section>}
       {machine.children.length > 0 && (
-        <Section title="Contains">
+        <Section title="Owns">
           <ul className="plain-list">
             {machine.children.map((child) => <li key={child.path}>{open(child.path)}{child.state && <span className="empty-copy"> in {child.state}</span>}</li>)}
           </ul>

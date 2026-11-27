@@ -138,15 +138,15 @@ pub(crate) struct Machine {
     pub(super) states: Vec<String>,
     pub(super) initial: Option<String>,
     pub(super) transitions: Vec<Transition>,
-    /// The machines it contains: those it imports and calls actions of,
-    /// rather than only reads.
+    /// The machines it owns: those it creates, by calling their `create`.
+    /// A machine with no states of its own is a container of these.
     pub(super) children: Vec<Child>,
 }
 
-/// A machine another contains, and the state of its container it lives in:
-/// the one its container is left in by the events that use it, not counting
-/// states nothing leaves. None when that is several states, or the events can
-/// happen in any state, so it belongs to the container as a whole.
+/// A machine another owns, and the state of its owner it lives in: the one
+/// the owner's creating transition enters. None when the owner's own `create`
+/// creates it, or the creating events can happen in any state, so it belongs
+/// to the owner as a whole.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Child {
     pub(super) path: String,

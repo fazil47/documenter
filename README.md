@@ -298,22 +298,31 @@ that type (named `<machine>State`, since Quint shares variable names across
 imports); each action is an event that guards on `<machine>State == From`,
 directly or through the module's `val`s, and sets `<machine>State' = To`,
 leaves it unchanged (`<machine>State' = <machine>State`, or `keep`), or picks
-a state with an `if` or a definition. A machine contains the machines it
-imports and calls actions of, not those it only reads; a model with no states
-of its own only wires machines together, so it is looked through, the machines
-it uses belonging to the machine using it. Each contained machine lives in the
-state its container is left in by the events that use it (states nothing
-leaves aside), or in the container as a whole when that is several states or
-any. When one machine contains all the others, the Behaviour view shows just
-that machine; double-clicking it opens its state diagram: its states and
-transitions, each arrow labelled with the events that take it, and the
-machines it contains as double-bordered boxes inside the state they live in, or
-beside the states. Double-clicking one opens its own
+a state with an `if` or a definition.
+
+Machines nest by ownership, as the code creates things. Each machine has a
+`create` action, its constructor, and the machine whose action calls
+`child::create` owns the child, which lives in the state that creating
+transition enters: an application whose `resumed` goes from Suspended to
+Running and creates the window owns the window, in Running. A child created by
+its owner's own `create`, or by an event possible in any state, belongs to the
+owner as a whole. A machine imports only what it creates and drives; siblings
+get each other's data as action parameters, passed by their owner; and
+invariants across machines go in a checks module that composes them for
+`quint run`, which, owning nothing and having no states, is not drawn. A
+machine may have no states of its own: a container of what it owns. Each
+model's leading comment says what it is, its states (or what it owns), what it
+takes and from whom, what it gives, and what it checks, so the tree reads top
+down. When one machine owns all the others, the Behaviour view shows just that
+machine; double-clicking it opens its state diagram: its states and
+transitions, each arrow labelled with the events that take it, and the machines
+it owns as double-bordered boxes inside the state they live in, or beside the
+states. Double-clicking one opens its own
 diagram the same way, and the breadcrumb leads back up. With several outermost
 machines, the view maps them as boxes, each machine inside the one containing
 it, with no uses lines between machines nested together; double-clicking one,
 or **Open state diagram** in its sidebar, opens its diagram. A machine's
-sidebar links the machines it is inside and contains. Clicking a state lists the events that keep
+sidebar links the machine it is inside and the machines it owns. Clicking a state lists the events that keep
 the machine in it, those it leaves on and where they lead, and those that bring
 it there. Each comes with its guard, the model's own condition for that
 way where an event can go more than one: the `if` conditions choosing its

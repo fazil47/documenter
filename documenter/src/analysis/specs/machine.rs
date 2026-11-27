@@ -3,8 +3,8 @@
 //! `<Machine>State`, held in one `var` of that type; each action is an event,
 //! guarding on `var == From` (directly or through the module's `val`s) and
 //! setting `var' = To`, or leaving it (`var' = var`, or `keep`), where `To` may
-//! also be an `if` or a definition choosing among states; and a machine
-//! contains the machines it imports and calls actions of.
+//! also be an `if` or a definition choosing among states; and a machine owns
+//! the machines it creates, by calling their `create` (see `specs`).
 //!
 //! A transition's guard is what picks it among the event's others: the `if`
 //! conditions on the way to its target, with a definition's parameters filled
@@ -31,10 +31,10 @@ pub(super) struct Model {
     pub(super) uses: Vec<Use>,
 }
 
-/// Where an event's branch leaves the machine, with the `name::member`
-/// references it makes: `None` when it can happen in any state and leave it
-/// as it was, so whatever it calls belongs to the whole machine.
-pub(super) type Use = (Option<BTreeSet<String>>, BTreeSet<(String, String)>);
+/// An action, where one of its branches leaves the machine, and the
+/// `name::member` references the branch makes: `None` when it can happen in
+/// any state and leave it as it was.
+pub(super) type Use = (String, Option<BTreeSet<String>>, BTreeSet<(String, String)>);
 
 const KEYWORDS: [&str; 11] = [
     "action", "val", "def", "pure", "var", "type", "import", "export", "const", "temporal", "run",
@@ -140,9 +140,11 @@ pub(super) fn read(source: &str) -> Model {
                     Target::Same => from.iter().cloned().collect(),
                 })
                 .collect();
-            model
-                .uses
-                .push(((!anywhere).then_some(after), branch.mentions.clone()));
+            model.uses.push((
+                name.clone(),
+                (!anywhere).then_some(after),
+                branch.mentions.clone(),
+            ));
         }
         for (from, to, guard) in machine.transitions(body) {
             let transition = (from, to, name.clone(), guard);
