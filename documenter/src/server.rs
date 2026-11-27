@@ -33,7 +33,7 @@ use self::language_server::{LanguageServers, NavigationError, NavigationKind, Se
 use self::settings::{Settings, Store as SettingsStore};
 use self::storage::{ReplaceError, Storage, atomic_write, content_revision};
 use self::watch::{Change, WorkspaceWatcher};
-use crate::analysis::{Workspace, relative_path};
+use crate::analysis::{ChangeTracker, Changes, Workspace, relative_path};
 use crate::drawing::{
     create_empty_drawing_svg, extract_scene_from_svg, has_embedded_scene,
     has_opaque_white_background, merge_export_svg_with_scene,
@@ -71,11 +71,14 @@ struct AppState {
     settings: SettingsStore,
     notes: Notes,
     storage: Storage,
+    tracker: Arc<ChangeTracker>,
 }
 
 struct ModelState {
     revision: u64,
     workspace: Workspace,
+    /// What changed in `workspace` since its last commit.
+    changes: Changes,
 }
 
 #[derive(RustEmbed)]
@@ -89,8 +92,12 @@ impl DocumentationServer {
     ) -> anyhow::Result<Self> {
         let analysis_root = root.clone();
         let analysis_documents = documents.clone();
-        let workspace = tokio::task::spawn_blocking(move || {
-            Workspace::load_with_documents(&analysis_root, &analysis_documents)
+        let tracker = Arc::new(ChangeTracker::default());
+        let analysis_tracker = tracker.clone();
+        let (workspace, changes) = tokio::task::spawn_blocking(move || {
+            let workspace = Workspace::load_with_documents(&analysis_root, &analysis_documents)?;
+            let changes = analysis_tracker.changes(&workspace);
+            anyhow::Ok((workspace, changes))
         })
         .await??;
         let root = workspace.root().to_path_buf();
@@ -102,6 +109,7 @@ impl DocumentationServer {
             model: RwLock::new(ModelState {
                 revision: 1,
                 workspace,
+                changes,
             }),
             refresh: Mutex::new(()),
             revisions,
@@ -111,6 +119,7 @@ impl DocumentationServer {
             settings: SettingsStore::for_user(),
             notes,
             storage: Storage::disk(),
+            tracker,
         });
         let (watcher, changes) =
             WorkspaceWatcher::start(&root, state.notes.watched(), state.notes.matcher())?;
@@ -228,11 +237,16 @@ impl AppState {
         let _guard = self.refresh.lock().await;
         let root = self.root.clone();
         let documents = self.documents.read().await.clone();
-        let workspace =
-            tokio::task::spawn_blocking(move || Workspace::load_with_documents(&root, &documents))
-                .await??;
+        let tracker = self.tracker.clone();
+        let (workspace, changes) = tokio::task::spawn_blocking(move || {
+            let workspace = Workspace::load_with_documents(&root, &documents)?;
+            let changes = tracker.changes(&workspace);
+            anyhow::Ok((workspace, changes))
+        })
+        .await??;
         let mut model = self.model.write().await;
         model.workspace = workspace;
+        model.changes = changes;
         model.revision += 1;
         let revision = model.revision;
         drop(model);
@@ -351,6 +365,9 @@ struct WorkspaceResponse {
     /// project's folder; the whole root if it has none, such as `/`.
     folder: String,
     workspace: Workspace,
+    /// What changed since the last commit: modules added or modified, and
+    /// modules removed, with the edges they had.
+    changes: Changes,
     /// The notes about each subject: a module by its id, a crate or package by
     /// its name, and the workspace as a whole as `*`.
     notes: std::collections::BTreeMap<String, Vec<Note>>,
@@ -362,7 +379,11 @@ async fn get_workspace(
 ) -> ApiResult<Json<WorkspaceResponse>> {
     state.authorize(&query.token)?;
     let model = state.model.read().await;
-    let (revision, workspace) = (model.revision, model.workspace.clone());
+    let (revision, workspace, changes) = (
+        model.revision,
+        model.workspace.clone(),
+        model.changes.clone(),
+    );
     drop(model);
     // Notes are read from disk, so not under the model lock.
     let notes = state
@@ -378,6 +399,7 @@ async fn get_workspace(
         revision,
         folder,
         workspace,
+        changes,
         notes,
     }))
 }
@@ -1235,7 +1257,15 @@ mod tests {
         )
         .await;
         assert_eq!(about_workspace.0, StatusCode::CREATED);
-        assert!(store.parent().unwrap().parent().unwrap().join("roadmap.md").is_file());
+        assert!(
+            store
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("roadmap.md")
+                .is_file()
+        );
         let workspace = json_request(
             &app,
             "GET",
@@ -1699,6 +1729,7 @@ mod tests {
             model: RwLock::new(ModelState {
                 revision: 1,
                 workspace,
+                changes: Changes::default(),
             }),
             refresh: Mutex::new(()),
             revisions,
@@ -1708,6 +1739,7 @@ mod tests {
             settings: SettingsStore::at(Some(root.join("target/test-settings.json"))),
             notes: Notes::at(root.join("target/test-notes"), &root).unwrap(),
             storage: Storage::disk(),
+            tracker: Arc::new(ChangeTracker::default()),
         }))
     }
 

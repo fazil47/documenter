@@ -118,6 +118,13 @@ folder above.
 The module graph's dependency edges come from `use` declarations and from module
 paths used in code, such as `child::run()`.
 
+In a git repository, the graph shows what changed since the last commit, as
+`git status` does, in diff colours: modules whose file is new are green,
+modules whose file, test files or specs changed are amber, and modules the last
+commit has that are gone are drawn as red ghosts, crossed out, with their old
+edges dashed. A folded module's change shows on the module it is folded into.
+Committing, checking out or staging updates the colours.
+
 JavaScript and TypeScript packages in the workspace are analysed too: each
 folder with a `package.json` (outside `node_modules`, `target`, `dist` and the
 like) is a package whose source files, under `src/` if it has one, are its

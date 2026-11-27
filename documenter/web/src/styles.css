@@ -42,6 +42,13 @@
   --caret: #dce5ef73;
   --selected: #26364a;
   --backdrop: rgb(4 8 12 / 75%);
+  /* Diff colours for changes since the last commit. */
+  --git-added: #3fb950;
+  --git-added-bg: #12261e;
+  --git-modified: #d29922;
+  --git-modified-bg: #2a2214;
+  --git-removed: #f85149;
+  --git-removed-bg: #2d1517;
 }
 
 @media (prefers-color-scheme: light) {
@@ -83,6 +90,12 @@
     --caret: #10151c40;
     --selected: #dbe8f7;
     --backdrop: rgb(15 23 32 / 35%);
+    --git-added: #1a7f37;
+    --git-added-bg: #dafbe1;
+    --git-modified: #9a6700;
+    --git-modified-bg: #fff8c5;
+    --git-removed: #cf222e;
+    --git-removed-bg: #ffebe9;
   }
 }
 

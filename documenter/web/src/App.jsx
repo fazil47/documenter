@@ -35,6 +35,8 @@ function route() {
 export default function App() {
   const [workspace, setWorkspace] = useState(null);
   const [notes, setNotes] = useState({});
+  // What changed since the last commit (see the server's `Changes`).
+  const [changes, setChanges] = useState(null);
   // The workspace's folder name, shown where editors show a project's.
   const [folder, setFolder] = useState("");
   const [revision, setRevision] = useState(0);
@@ -45,6 +47,7 @@ export default function App() {
       const response = await api("/api/workspace");
       setWorkspace(response.workspace);
       setNotes(response.notes);
+      setChanges(response.changes);
       setFolder(response.folder);
       setRevision(response.revision);
       setError("");
@@ -72,7 +75,7 @@ export default function App() {
   }
 
   const current = route();
-  if (current.name === "graph") return <GraphPage workspace={workspace} notes={notes} folder={folder} />;
+  if (current.name === "graph") return <GraphPage workspace={workspace} changes={changes} notes={notes} folder={folder} />;
   if (current.name === "note") {
     return (
       <Suspense fallback={<main className="centered-state"><p>Loading note…</p></main>}>

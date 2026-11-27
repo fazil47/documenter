@@ -21,15 +21,36 @@ export function shownModule(workspace, id) {
   return visibleNode(id, new Set(workspace.modules.filter((module) => module.folded).map((module) => module.id)));
 }
 
-export function graphElements(workspace) {
+// Each module's change since the last commit, as its node shows it: `added`,
+// `modified`, or for the last commit's modules that are gone, `removed`. A
+// folded module's change shows on the node it is folded into, as modified.
+function nodeChanges(changes, folded) {
+  const shown = new Map();
+  for (const [id, change] of Object.entries(changes?.modules ?? {})) {
+    const node = visibleNode(id, folded);
+    if (node === id) shown.set(id, change);
+    else if (!shown.has(node)) shown.set(node, "modified");
+  }
+  return shown;
+}
+
+// The module graph, coloured by `changes` (see the server's `Changes`) when given.
+export function graphElements(workspace, changes) {
   const folded = new Set(
     workspace.modules.filter((module) => module.folded).map((module) => module.id),
   );
   const visibleModules = workspace.modules.filter(
     (module) => !folded.has(module.id),
   );
+  const changed = nodeChanges(changes, folded);
+  // Removed modules that were folded into a module still here show as a change to it.
+  const removed = [];
+  for (const module of changes?.removed ?? []) {
+    if (!module.folded) removed.push(module);
+    else if (!changed.has(parentModule(module.id))) changed.set(parentModule(module.id), "modified");
+  }
   // Each Rust crate or JavaScript package is a box, labelled with its language.
-  const languages = new Map(workspace.modules.map((module) => [module.crate_name, module.language]));
+  const languages = new Map([...workspace.modules, ...removed].map((module) => [module.crate_name, module.language]));
   const parents = [...languages].map(([name, language]) => ({
     data: { id: boxId(name), label: name, box: true, language },
   }));
@@ -42,19 +63,35 @@ export function graphElements(workspace) {
         : module.name,
       parent: boxId(module.crate_name),
       fileBacked: Boolean(module.path),
+      ...(changed.has(module.id) && { change: changed.get(module.id) }),
     },
   }));
-  const pairs = new Set();
-  for (const edge of workspace.edges) {
+  // Not `item`s: a removed module has nothing to show in the sidebar.
+  const ghosts = removed.map((module) => ({
+    data: {
+      id: module.id,
+      label: module.id === module.crate_name ? "crate root" : module.name,
+      parent: boxId(module.crate_name),
+      fileBacked: Boolean(module.path),
+      change: "removed",
+    },
+  }));
+  const nodes = new Set([...modules, ...ghosts].map((node) => node.data.id));
+  const pairs = new Map();
+  const link = (edge, wasRemoved) => {
     const source = visibleNode(edge.source, folded);
     const target = visibleNode(edge.target, folded);
-    if (source !== target) pairs.add(`${source}\0${target}`);
-  }
-  const edges = [...pairs].map((pair, index) => {
+    const key = `${source}\0${target}`;
+    if (source === target || !nodes.has(source) || !nodes.has(target) || pairs.has(key)) return;
+    pairs.set(key, wasRemoved);
+  };
+  for (const edge of workspace.edges) link(edge, false);
+  for (const edge of changes?.removed_edges ?? []) link(edge, true);
+  const edges = [...pairs].map(([pair, wasRemoved], index) => {
     const [source, target] = pair.split("\0");
-    return { data: { id: `edge-${index}`, source, target } };
+    return { data: { id: `edge-${index}`, source, target, ...(wasRemoved && { change: "removed" }) } };
   });
-  return [...parents, ...modules, ...edges];
+  return [...parents, ...modules, ...ghosts, ...edges];
 }
 
 const stem = (path) => path.split("/").pop().replace(/\.[^.]+$/u, "");

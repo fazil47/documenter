@@ -105,6 +105,30 @@ describe("graphElements", () => {
   });
 });
 
+describe("graphElements with changes since the last commit", () => {
+  it("marks added and modified modules, folds changes into their node, and draws removed ones", () => {
+    const workspace = {
+      modules: [module("app", false), module("app::fresh", false), module("app::engine", false), module("app::engine::inner", true)],
+      edges: [edge("app", "app::engine")],
+    };
+    const changes = {
+      modules: { "app::fresh": "added", "app::engine::inner": "modified" },
+      removed: [module("app::old", false), module("app::engine::gone", true)],
+      removed_edges: [edge("app::old", "app::engine"), edge("app::old", "app::elsewhere")],
+    };
+    const elements = graphElements(workspace, changes);
+    const change = (id) => elements.find((element) => element.data.id === id)?.data.change;
+    expect(change("app::fresh")).toBe("added");
+    expect(change("app::engine")).toBe("modified");
+    expect(change("app")).toBeUndefined();
+    expect(change("app::old")).toBe("removed");
+    expect(elements.find((element) => element.data.id === "app::old").data.item).toBeUndefined();
+    expect(elements.some((element) => element.data.id === "app::engine::gone")).toBe(false);
+    const removedEdges = elements.filter((element) => element.data.source && element.data.change === "removed");
+    expect(removedEdges.map((element) => [element.data.source, element.data.target])).toEqual([["app::old", "app::engine"]]);
+  });
+});
+
 function module(id, folded) {
   return {
     id,

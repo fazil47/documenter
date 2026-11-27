@@ -134,6 +134,37 @@ function graphStyle() {
         "background-color": color("--surface-hover"),
       },
     },
+    // Changes since the last commit, in diff colours (see `graphElements`).
+    {
+      selector: "node[change = 'added']",
+      style: { "border-color": color("--git-added"), "border-width": 2, "background-color": color("--git-added-bg") },
+    },
+    {
+      selector: "node[change = 'modified']",
+      style: { "border-color": color("--git-modified"), "border-width": 2, "background-color": color("--git-modified-bg") },
+    },
+    {
+      // A module the last commit has that is gone: drawn as a module, in red.
+      selector: "node[change = 'removed']",
+      style: {
+        shape: "round-rectangle",
+        width: labelWidth,
+        height: 34,
+        padding: "14px",
+        label: "data(label)",
+        "font-family": "IBM Plex Mono, ui-monospace, monospace",
+        "font-size": 12,
+        "font-weight": 600,
+        "text-valign": "center",
+        "text-halign": "center",
+        "text-decoration": "line-through",
+        color: color("--git-removed"),
+        "background-color": color("--git-removed-bg"),
+        "border-color": color("--git-removed"),
+        "border-width": 2,
+        "border-style": "dashed",
+      },
+    },
     {
       // Labelled by an HTML overlay with the language's icon (see GraphPage).
       selector: "node[box]",
@@ -157,6 +188,10 @@ function graphStyle() {
         "curve-style": "bezier",
         opacity: 0.72,
       },
+    },
+    {
+      selector: "edge[change = 'removed']",
+      style: { "line-color": color("--git-removed"), "target-arrow-color": color("--git-removed"), "line-style": "dashed", opacity: 0.45 },
     },
     // The behaviour map's kinds of element (see `behaviourElements`).
     {
@@ -227,7 +262,7 @@ function graphStyle() {
 // The module graph, or the behaviour map. Clicking a node focuses it: everything
 // but it and what it depends on (in the behaviour map, what it is connected to)
 // fades, and the properties sidebar shows what it is. The camera stays put.
-export default function GraphPage({ workspace, notes, folder }) {
+export default function GraphPage({ workspace, changes, notes, folder }) {
   const containerRef = useRef(null);
   const graphRef = useRef(null);
   // Each box's label overlay (a crate's, a package's, or the behaviour map's
@@ -241,8 +276,8 @@ export default function GraphPage({ workspace, notes, folder }) {
   // Kept by content: the workspace reloads on every change (a note saved, a
   // file edited), and a new graph is laid out afresh, losing what was moved.
   const elementsJson = useMemo(
-    () => JSON.stringify(view === "behaviour" ? behaviourElements(workspace) : graphElements(workspace)),
-    [workspace, view],
+    () => JSON.stringify(view === "behaviour" ? behaviourElements(workspace) : graphElements(workspace, changes)),
+    [workspace, changes, view],
   );
   const elements = useMemo(() => JSON.parse(elementsJson), [elementsJson]);
   const boxes = useMemo(() => elements.filter((element) => element.data.box).map((element) => element.data), [elements]);

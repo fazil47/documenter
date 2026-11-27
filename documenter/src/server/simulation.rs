@@ -29,7 +29,7 @@ use super::storage::content_revision;
 use super::storage::{ReplaceError, Storage, atomic_write};
 use super::watch::{Change, debounce};
 use super::{AppState, ModelState, follow_changes, router};
-use crate::analysis::Workspace;
+use crate::analysis::{ChangeTracker, Changes, Workspace};
 use crate::notes::Notes;
 
 const MODULE: &str = "sample::engine";
@@ -414,6 +414,7 @@ fn app_state(workspace: &Workspace, notes: Notes, storage: Storage) -> Arc<AppSt
         model: RwLock::new(ModelState {
             revision: 1,
             workspace: workspace.clone(),
+            changes: Changes::default(),
         }),
         refresh: tokio::sync::Mutex::new(()),
         revisions,
@@ -423,6 +424,7 @@ fn app_state(workspace: &Workspace, notes: Notes, storage: Storage) -> Arc<AppSt
         settings: SettingsStore::at(None),
         notes,
         storage,
+        tracker: Arc::new(ChangeTracker::default()),
     })
 }
 

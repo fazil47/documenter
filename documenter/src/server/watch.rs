@@ -97,6 +97,13 @@ fn workspace_input(root: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(root) else {
         return false;
     };
+    // A commit, checkout or staging changes what changed since the last commit.
+    if relative == Path::new(".git/HEAD")
+        || relative == Path::new(".git/index")
+        || relative.starts_with(".git/refs/heads")
+    {
+        return true;
+    }
     if ignored_path(root, relative) {
         return false;
     }
@@ -178,6 +185,15 @@ mod tests {
         assert!(!workspace_input(
             root,
             Path::new("/workspace/docs/notes.md")
+        ));
+        assert!(workspace_input(root, Path::new("/workspace/.git/index")));
+        assert!(workspace_input(
+            root,
+            Path::new("/workspace/.git/refs/heads/main")
+        ));
+        assert!(!workspace_input(
+            root,
+            Path::new("/workspace/.git/objects/ab/cdef")
         ));
     }
 

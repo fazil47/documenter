@@ -3,6 +3,7 @@
 
 mod cargo;
 mod cfg;
+mod changes;
 mod javascript;
 mod model;
 mod rust;
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use serde::Serialize;
 
+pub(crate) use self::changes::{ChangeTracker, Changes};
 pub(crate) use self::model::Spec;
 use self::model::{ApiItem, Edge, Module, Test, summary};
 
