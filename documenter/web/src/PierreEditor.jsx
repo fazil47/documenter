@@ -3,6 +3,7 @@ import { Virtualizer } from "@pierre/diffs";
 import { EditProvider, File, VirtualizerContext } from "@pierre/diffs/react";
 import { Editor } from "@pierre/diffs/edit";
 
+import { changeStyles, removedAnnotations } from "./gitChanges.js";
 import useHelix from "./useHelix.js";
 
 const createEditor = (type, options, key) => new Editor(type, options, key);
@@ -22,6 +23,11 @@ const fileOptions = {
     animation-name: var(--helix-caret-animation, blinking) !important;
   }`,
 };
+
+// Lines a change removed, shown inline where they were (see `removedAnnotations`).
+function renderRemoved(annotation) {
+  return <pre className="git-removed-lines">{annotation.metadata.removed.join("\n")}</pre>;
+}
 
 const MODE_LABELS = { normal: "NOR", insert: "INS", select: "SEL" };
 
@@ -55,7 +61,8 @@ function HelixStatus({ status, children }) {
 // gets the editor through `onEditor` (undefined while detached) and Helix's
 // actions through `actionsRef`; `onCommand` runs Helix's commands, including
 // the page's own `commands` on the `:` line (see `HelixState.handleKey`), and
-// `statusExtra` shows in the status line.
+// `statusExtra` shows in the status line. `changes` since the last commit (see
+// `lineChanges`) mark the gutter, and with `showChanges` also show inline.
 export default function PierreEditor({
   file,
   editing,
@@ -68,6 +75,8 @@ export default function PierreEditor({
   actionsRef,
   statusExtra,
   commands,
+  changes,
+  showChanges = false,
 }) {
   const [editor, setEditor] = useState(undefined);
   const [frame, setFrame] = useState(null);
@@ -92,7 +101,17 @@ export default function PierreEditor({
     return onEditComplete?.(event) ?? "reject";
   }, [onEditComplete]);
 
-  const [helixStatus, actions] = useHelix({ editor, container: frame, enabled: helixEnabled, fileName: file?.name, onCommand, commands });
+  const [helixStatus, actions] = useHelix({ editor, container: frame, enabled: helixEnabled, fileName: file?.name, onCommand, commands, changes });
+
+  // What changed since the last commit, in the gutter, and inline when `showChanges`.
+  const [changeSheet] = useState(() => new CSSStyleSheet());
+  useEffect(() => {
+    const root = frame?.querySelector("diffs-container")?.shadowRoot;
+    if (!root || !editor) return;
+    if (!root.adoptedStyleSheets.includes(changeSheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, changeSheet];
+    changeSheet.replaceSync(changeStyles(changes ?? [], showChanges));
+  }, [frame, editor, changes, showChanges, changeSheet]);
+  const annotations = useMemo(() => (showChanges && changes ? removedAnnotations(changes) : []), [showChanges, changes]);
   if (actionsRef) actionsRef.current = actions;
 
   return (
@@ -108,6 +127,8 @@ export default function PierreEditor({
                 edit={editing}
                 editStateKey={editStateKey}
                 editorOptions={editorOptions}
+                lineAnnotations={annotations}
+                renderAnnotation={renderRemoved}
                 onEditChange={onEditChange}
                 onEditComplete={complete}
               />

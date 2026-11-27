@@ -51,7 +51,7 @@ function applyEdits(value, edits) {
 }
 
 // Mirrors the adapter: applies results, keeps undo history, and replays keys.
-function editor(marked, { clipboard = "", syntax, commands } = {}) {
+function editor(marked, { clipboard = "", syntax, commands, changes } = {}) {
   const { value, ranges } = parse(marked);
   const text = new Text(value);
   const doc = {
@@ -71,7 +71,7 @@ function editor(marked, { clipboard = "", syntax, commands } = {}) {
     }
     if (result.selections) doc.selections = result.selections;
   };
-  const snapshot = () => ({ text: doc.value, selections: doc.selections, fileName: "src/lib.rs", pageLines: 4, visibleLines: { first: 0, last: 100 }, syntax, commands });
+  const snapshot = () => ({ text: doc.value, selections: doc.selections, fileName: "src/lib.rs", pageLines: 4, visibleLines: { first: 0, last: 100 }, syntax, commands, changes });
   const press = (key, replaying = false) => {
     const result = helix.handleKey(key, snapshot(), { replaying });
     doc.last = result;
@@ -452,6 +452,28 @@ describe("command line", () => {
     session.keys("<Enter>");
     expect(session.doc.last.command).toEqual({ type: "page", name: "edit-drawing", args: ["flow"] });
     expect(editor("⟨a⟩").keys(":insert-drawing x<Enter>").doc.last.message.error).toBe(true);
+  });
+});
+
+describe("changes since the last commit", () => {
+  const changes = [{ start: 1, end: 3 }, { start: 4, end: 4 }, { start: 5, end: 6 }];
+  const text = "⟨a⟩\nb\nc\nd\ne\nf\n";
+
+  it("selects the next and previous change with ]g and [g", () => {
+    const session = editor(text, { changes }).keys("]g");
+    expect(session.state).toBe("a\n⟨b\nc\n⟩d\ne\nf\n");
+    session.keys("]g");
+    expect(session.state).toBe("a\nb\nc\nd\n⟨e⟩\nf\n");
+    session.keys("]g");
+    expect(session.state).toBe("a\nb\nc\nd\ne\n⟨f\n⟩");
+    session.keys("[g[g");
+    expect(session.state).toBe("a\n⟨b\nc\n⟩d\ne\nf\n");
+    expect(editor(text, { changes }).keys("2]g").state).toBe("a\nb\nc\nd\n⟨e⟩\nf\n");
+  });
+
+  it("says when there is nothing to go to, and toggles the inline view with g o", () => {
+    expect(editor(text).keys("]g").doc.last.message.text).toBe("no changes since the last commit");
+    expect(editor(text).keys("go").doc.last.command).toEqual({ type: "toggleChanges" });
   });
 });
 

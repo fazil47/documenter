@@ -33,7 +33,7 @@ use self::language_server::{LanguageServers, NavigationError, NavigationKind, Se
 use self::settings::{Settings, Store as SettingsStore};
 use self::storage::{ReplaceError, Storage, atomic_write, content_revision};
 use self::watch::{Change, WorkspaceWatcher};
-use crate::analysis::{ChangeTracker, Changes, Workspace, relative_path};
+use crate::analysis::{ChangeTracker, Changes, Workspace, committed_text, relative_path};
 use crate::drawing::{
     create_empty_drawing_svg, extract_scene_from_svg, has_embedded_scene,
     has_opaque_white_background, merge_export_svg_with_scene,
@@ -319,6 +319,7 @@ fn router(state: Arc<AppState>) -> Router {
         .route("/api/note", get(get_note).put(put_note))
         .route("/api/notes", post(create_note))
         .route("/api/source", get(get_source).put(put_source))
+        .route("/api/source-base", get(get_source_base))
         .route("/api/navigate", post(navigate))
         .route("/api/language-server", get(language_server))
         .route("/api/settings", get(get_settings).put(put_settings))
@@ -555,6 +556,31 @@ async fn get_source(
         path: relative_path(&state.root, &path),
         revision: content_revision(&content),
         content,
+    }))
+}
+
+#[derive(Serialize)]
+struct SourceBaseResponse {
+    /// Whether the file is in a git repository, so has a last commit to compare with.
+    repository: bool,
+    /// The file as of the last commit; null for a file it does not have.
+    base: Option<String>,
+}
+
+/// A source file as of the last commit, for showing what changed since.
+async fn get_source_base(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<ModuleQuery>,
+) -> ApiResult<Json<SourceBaseResponse>> {
+    state.authorize(&query.token)?;
+    let path = source_path(&state, &query.module, query.file.as_deref()).await?;
+    ensure_safe_existing_file(&state.root, &path)?;
+    let committed = tokio::task::spawn_blocking(move || committed_text(&path))
+        .await
+        .map_err(|error| ApiError::internal("reading the last commit", error))?;
+    Ok(Json(SourceBaseResponse {
+        repository: committed.is_some(),
+        base: committed.flatten(),
     }))
 }
 

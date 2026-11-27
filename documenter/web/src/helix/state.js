@@ -43,6 +43,8 @@ export class Engine {
     // Commands the page adds to the `:` command line, as `{ name, complete(text) }`;
     // running one emits `{ type: "page", name, args }`.
     this.pageCommands = [];
+    // What changed since the last commit, as line ranges `{ start, end }`, for `]g` and `[g`.
+    this.changes = [];
     // The text as of the last key, for completing a page command's arguments.
     this.text = "";
     // Selections that `A-o` expanded from, for `A-i` to retrace.
@@ -50,8 +52,9 @@ export class Engine {
   }
 
   // `snapshot` is `{ text, selections, fileName, pageLines, visibleLines, syntax,
-  // commands }`, with selections in Pierre's shape, `syntax(text)` returning a
-  // syntax tree, and `commands` the page's own (see `pageCommands`).
+  // commands, changes }`, with selections in Pierre's shape, `syntax(text)`
+  // returning a syntax tree, `commands` the page's own (see `pageCommands`),
+  // and `changes` what changed since the last commit (see `changes`).
   handleKey(key, snapshot, { replaying = false } = {}) {
     this.message = undefined;
     // Expansions belong to one file's tree.
@@ -61,6 +64,7 @@ export class Engine {
     this.visibleLines = snapshot.visibleLines;
     this.syntax = snapshot.syntax;
     this.pageCommands = snapshot.commands ?? [];
+    this.changes = snapshot.changes ?? [];
     this.text = snapshot.text;
     if (this.recording) {
       // Where this command's keys begin, for `Q` to stop before them.

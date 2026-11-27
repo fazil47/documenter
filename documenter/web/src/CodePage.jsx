@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, routes } from "./api.js";
+import { lineChanges } from "./gitChanges.js";
 import LocationPicker from "./LocationPicker.jsx";
 import useHelixSetting from "./helixSetting.js";
 import PierreEditor from "./PierreEditor.jsx";
@@ -132,6 +133,11 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
   const [helixEnabled, toggleHelixSetting] = useHelixSetting(setError);
   const [editor, setEditor] = useState(undefined);
   const draft = useRef("");
+  // The file as of the last commit (null if it does not have the file), or
+  // undefined outside a git repository, and what changed in the text since.
+  const [base, setBase] = useState(undefined);
+  const [text, setText] = useState("");
+  const [showChanges, setShowChanges] = useState(false);
   const saveRequested = useRef(false);
   const quitAfterSave = useRef(false);
   const leaving = useRef(false);
@@ -141,6 +147,7 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
 
   const showSource = useCallback((loaded) => {
     draft.current = loaded.content;
+    setText(loaded.content);
     setSource(loaded);
     setFile({ name: loaded.path, contents: loaded.content });
     setGeneration((current) => current + 1);
@@ -161,6 +168,26 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
   }, [fetchSource, showSource]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Read again on every workspace change, which includes commits.
+  useEffect(() => {
+    let cancelled = false;
+    api("/api/source-base", {}, { module: moduleId, file: testFile })
+      .then((answer) => { if (!cancelled) setBase(answer.repository ? answer.base : undefined); })
+      .catch(() => { if (!cancelled) setBase(undefined); });
+    return () => { cancelled = true; };
+  }, [moduleId, testFile, workspaceRevision]);
+
+  // Recomputed once typing pauses, not on every key.
+  const [changes, setChanges] = useState([]);
+  useEffect(() => {
+    if (base === undefined) {
+      setChanges([]);
+      return undefined;
+    }
+    const timer = setTimeout(() => setChanges(lineChanges(base, text, source?.path)), 150);
+    return () => clearTimeout(timer);
+  }, [base, text, source?.path]);
 
   useEffect(() => {
     if (seenWorkspaceRevision.current === workspaceRevision || !source) return;
@@ -228,6 +255,7 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
 
   const onEditChange = useCallback((event) => {
     draft.current = event.file.contents;
+    setText(event.file.contents);
     setDirty(event.file.contents !== source?.content);
   }, [source]);
 
@@ -335,6 +363,9 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
       return leave(command.force);
     } else if (command.type === "reload") {
       load();
+    } else if (command.type === "toggleChanges") {
+      if (base === undefined) return "not in a git repository";
+      setShowChanges((current) => !current);
     } else if (command.type === "navigate") {
       navigate(command);
     } else if (command.type === "jumpFile") {
@@ -345,7 +376,7 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
       window.history.go(command.direction);
     }
     return undefined;
-  }, [dirty, save, load, moduleId, navigate]);
+  }, [dirty, save, load, moduleId, navigate, base]);
 
   useEffect(() => {
     const actions = helixActions.current;
@@ -391,6 +422,11 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
         <a className="brand" href={routes.graph()} onClick={() => rememberInHistory({ helixNewer: false })}>{folder}</a>
         <a className="back-link" href={routes.graph({ focus: moduleId })} onClick={() => rememberInHistory({ helixNewer: false })}>← {moduleId}</a>
         <button className={helixEnabled ? "toggle active" : "toggle"} type="button" aria-pressed={helixEnabled} onClick={toggleHelix}>Helix</button>
+        {base !== undefined && (
+          <button className={showChanges ? "toggle active" : "toggle"} type="button" aria-pressed={showChanges} title="What changed since the last commit, inline (g o)" onClick={() => { setShowChanges((current) => !current); editor?.focus(); }}>
+            Changes{changes.length > 0 && ` ${changes.length}`}
+          </button>
+        )}
         <button className="primary" type="button" onClick={save} disabled={!dirty || !editing}>Save</button>
         <span className={`save-status ${error ? "error" : ""}`}>{error || status}</span>
       </header>
@@ -410,6 +446,8 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
         helixEnabled={helixEnabled}
         onCommand={onHelixCommand}
         actionsRef={helixActions}
+        changes={changes}
+        showChanges={showChanges}
         statusExtra={<LanguageServer moduleId={moduleId} testFile={testFile} lookups={lookups} />}
       />
       {picker && (

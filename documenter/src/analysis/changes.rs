@@ -203,6 +203,24 @@ fn module_of(workspace: &Workspace, path: &Path) -> Option<(String, Option<Strin
     })
 }
 
+/// `path` as of the last commit: `None` outside a git repository (or without
+/// git), `Some(None)` for a file the last commit does not have, such as a new one.
+pub(crate) fn committed_text(path: &Path) -> Option<Option<String>> {
+    let folder = path.parent()?;
+    let repository = git_text(folder, &["rev-parse", "--show-toplevel"])
+        .and_then(|top| PathBuf::from(top.trim()).canonicalize().ok())?;
+    let relative = path.canonicalize().ok()?;
+    let relative = relative
+        .strip_prefix(&repository)
+        .ok()?
+        .to_string_lossy()
+        .replace('\\', "/");
+    Some(
+        git(&repository, &["show", &format!("HEAD:{relative}")])
+            .and_then(|bytes| String::from_utf8(bytes).ok()),
+    )
+}
+
 /// The workspace as of `commit`, analyzed from a copy of its files.
 fn load_commit(root: &Path, repository: &Path, commit: &str) -> anyhow::Result<Workspace> {
     let copy = tempfile::tempdir().context("creating a folder for the last commit")?;
@@ -334,6 +352,38 @@ mod tests {
                 .iter()
                 .any(|edge| edge.source == "sample::old" && edge.target == "sample::engine")
         );
+    }
+
+    #[test]
+    fn reads_a_file_as_of_the_last_commit() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "src/lib.rs", "old\n");
+        run(root, &["init", "-q"]);
+        run(root, &["add", "."]);
+        run(
+            root,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "-m",
+                "first",
+            ],
+        );
+        write(root, "src/lib.rs", "new\n");
+        write(root, "src/fresh.rs", "fresh\n");
+        assert_eq!(
+            committed_text(&root.join("src/lib.rs")),
+            Some(Some("old\n".to_owned()))
+        );
+        assert_eq!(committed_text(&root.join("src/fresh.rs")), Some(None));
+        let outside = tempfile::tempdir().unwrap();
+        write(outside.path(), "a.rs", "a\n");
+        assert_eq!(committed_text(&outside.path().join("a.rs")), None);
     }
 
     #[test]

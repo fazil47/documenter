@@ -175,7 +175,7 @@ function scrollToLine(container, line, block) {
 
 // Drives a Pierre editor with Helix keys while `enabled`. Returns the status line
 // state and actions for the page: `jumpTo(target, { record })` and `notify(text, error)`.
-export default function useHelix({ editor, container, enabled, fileName, onCommand, commands }) {
+export default function useHelix({ editor, container, enabled, fileName, onCommand, commands, changes }) {
   const [status, setStatus] = useState(INITIAL_STATUS);
   const latest = useRef({});
   const engineActions = useRef(undefined);
@@ -187,7 +187,7 @@ export default function useHelix({ editor, container, enabled, fileName, onComma
   const grammar = grammarFor(fileName);
   const [syntaxes, setSyntaxes] = useState({});
   // Null for a file without a grammar; undefined while its grammar loads.
-  latest.current = { editor, fileName, onCommand, commands, syntax: grammar ? syntaxes[grammar] : null };
+  latest.current = { editor, fileName, onCommand, commands, changes, syntax: grammar ? syntaxes[grammar] : null };
 
   useEffect(() => {
     if (!enabled || !grammar || syntaxes[grammar]) return undefined;
@@ -219,6 +219,7 @@ export default function useHelix({ editor, container, enabled, fileName, onComma
         visibleLines: view.visibleLines,
         syntax: latest.current.syntax,
         commands: latest.current.commands,
+        changes: latest.current.changes,
       };
     };
 

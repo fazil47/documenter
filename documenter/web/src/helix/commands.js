@@ -166,6 +166,35 @@ export function gotoLine(cx, line) {
   cx.move((range) => putCursor(cx.text, range, cx.text.lineStart(target), cx.extend));
 }
 
+// `]g` and `[g`: select the next or previous change since the last commit, as
+// Helix's goto_next_change does. Changes are the page's, as line ranges
+// (`start` to `end`, exclusive); a deletion has none and puts the cursor where it was.
+function gotoChange(forward) {
+  return (cx) => {
+    const changes = cx.state.changes;
+    if (changes.length === 0) {
+      cx.message("no changes since the last commit");
+      return;
+    }
+    cx.state.pushJump(cx);
+    cx.move((range) => {
+      let line = cx.text.lineOf(cursor(range));
+      let target;
+      for (let step = 0; step < cx.count; step += 1) {
+        const next = forward ? changes.find((change) => change.start > line) : changes.findLast((change) => change.start < line);
+        if (!next) break;
+        target = next;
+        line = next.start;
+      }
+      if (!target) return range;
+      if (target.end > target.start) {
+        return { anchor: cx.text.lineStart(target.start), head: cx.text.lineStart(Math.min(target.end, cx.text.lineCount)) };
+      }
+      return point(cx.text, cx.text.lineStart(Math.min(target.start, cx.text.lastLine())));
+    });
+  };
+}
+
 function lineEndCursor(text, line) {
   return Math.max(text.lineStart(line), text.lineEnd(line) - 1);
 }
@@ -874,6 +903,8 @@ export const KEYMAP = {
     n: unsupported("there is only one file open"),
     p: unsupported("there is only one file open"),
     w: gotoWord,
+    // As in Zed: shows or hides what changed since the last commit, inline.
+    o: (cx) => cx.command({ type: "toggleChanges" }),
   },
 
   x: (cx) => cx.move((range) => {
@@ -1008,6 +1039,7 @@ export const KEYMAP = {
     c: gotoObject("comment", false),
     e: gotoObject("entry", false),
     T: gotoObject("test", false),
+    g: gotoChange(false),
   },
   "]": {
     Space: (cx) => {
@@ -1026,6 +1058,7 @@ export const KEYMAP = {
     c: gotoObject("comment", true),
     e: gotoObject("entry", true),
     T: gotoObject("test", true),
+    g: gotoChange(true),
   },
   Space: {
     y: clipboardYank(false),

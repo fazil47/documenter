@@ -125,6 +125,13 @@ commit has that are gone are drawn as red ghosts, crossed out, with their old
 edges dashed. A folded module's change shows on the module it is folded into.
 Committing, checking out or staging updates the colours.
 
+Source pages mark the same changes, line by line, in the editor's gutter:
+green bars for added lines, amber for changed ones, and a red tick where lines
+were removed. **Changes** in the top bar, or `g o` in Helix mode as in Zed,
+shows them inline: new lines on a green background, with the lines they
+replaced or removed shown in red where they were. In Helix mode `]g` and `[g`
+select the next and previous change.
+
 JavaScript and TypeScript packages in the workspace are analysed too: each
 folder with a `package.json` (outside `node_modules`, `target`, `dist` and the
 like) is a package whose source files, under `src/` if it has one, are its
