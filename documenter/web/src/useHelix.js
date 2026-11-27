@@ -175,6 +175,14 @@ function scrollToLine(container, line, block) {
 
 // Drives a Pierre editor with Helix keys while `enabled`. Returns the status line
 // state and actions for the page: `jumpTo(target, { record })` and `notify(text, error)`.
+// Where a key goes (see `useHelix/quint/key_routing.qnt`): `helix` while an
+// editor is attached; otherwise, between a save ending Pierre's edit session
+// and the next one attaching its editor, nowhere, since the browser would type
+// it into the code, over the character under the cursor.
+export function routeKey(attached) {
+  return attached ? "helix" : "swallowed";
+}
+
 export default function useHelix({ editor, container, enabled, fileName, onCommand, commands, changes }) {
   const [status, setStatus] = useState(INITIAL_STATUS);
   const latest = useRef({});
@@ -323,7 +331,11 @@ export default function useHelix({ editor, container, enabled, fileName, onComma
     };
 
     const keydown = (event) => {
-      if (!latest.current.editor) return;
+      if (routeKey(Boolean(latest.current.editor)) === "swallowed") {
+        // Cmd shortcuts, such as Cmd+S, still reach the page.
+        if (!event.metaKey) event.preventDefault();
+        return;
+      }
       if (composition && !composition.insert) cancelComposition();
       // Safari's keydown for the Enter that commits an IME composition; the composition already typed.
       if (state.mode === "insert" && event.keyCode === 229) return;

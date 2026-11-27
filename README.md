@@ -306,7 +306,8 @@ random runs; it names an invariant `invariant`. Tests also replay random runs of
 a model against the code it describes (`quint run --mbt` writes them as JSON
 traces), checking after every step that the code is in the state the run is in:
 the watcher's debounce, the server's saves and reloads, the note page's
-`NoteSync`, and Helix's macros. `npm run models` checks the models beside the
+`NoteSync`, Helix's macros, and where Helix sends keys while a source page
+saves (no key types into the code while the save swaps Pierre's editor). `npm run models` checks the models beside the
 web package's modules too. Saving notes is also simulated deterministically,
 checking the same invariants on real code: `cargo test` runs note pages and an
 outside editor against the real server on a simulated disk, one seed deciding
