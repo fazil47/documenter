@@ -302,7 +302,9 @@ machine is drawn inside the machine containing it, with no uses lines between
 machines nested together; double-clicking it, or
 **Open state diagram** in its sidebar, drills into its states and transitions,
 each arrow labelled with the events that take it, and its sidebar links the
-machines it is inside and contains. Only these patterns are read: an event
+machines it is inside and contains. Clicking a state lists the events that keep
+the machine in it, those it leaves on and where they lead, and those that bring
+it there. Only these patterns are read: an event
 written otherwise is left out of the diagram, never guessed.
 
 A state model is a state machine whose invariants `npm run models` checks on

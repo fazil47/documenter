@@ -348,6 +348,36 @@ function MachineProperties({ path, workspace, onSelect, onOpenMachine }) {
   );
 }
 
+// A state of the machine whose diagram is open: the events that keep the
+// machine in it, those that take it elsewhere, and those that bring it here,
+// each other state focusing it.
+function StateProperties({ path, state, workspace, onSelectElement }) {
+  const machine = machineSpecs(workspace).get(path)?.spec.machine;
+  if (!machine) return null;
+  const stays = machine.transitions.filter((transition) => transition.from === state && transition.to === state);
+  const leaves = machine.transitions.filter((transition) => transition.from === state && transition.to !== state);
+  const enters = machine.transitions.filter((transition) => transition.to === state && transition.from !== state);
+  const go = (target) => (
+    <a href={routes.graph({ view: `machine:${path}`, focus: `state:${target}` })} onClick={(event) => { event.preventDefault(); onSelectElement(`state:${target}`); }}>
+      {target}
+    </a>
+  );
+  const list = (transitions, render) => (transitions.length > 0
+    ? <ul className="plain-list">{transitions.map((transition) => <li key={`${transition.event} ${transition.from} ${transition.to}`}>{render(transition)}</li>)}</ul>
+    : <p className="empty-copy">None.</p>);
+  return (
+    <>
+      <header className="properties-heading">
+        <div className="eyebrow">State of {machineName(path)}{state === machine.initial && " (initial)"}</div>
+        <h2>{state}</h2>
+      </header>
+      <Section title="Stays on">{list(stays, (transition) => <code>{transition.event}</code>)}</Section>
+      <Section title="Leaves on">{list(leaves, (transition) => <><code>{transition.event}</code> → {go(transition.to)}</>)}</Section>
+      <Section title="Entered by">{list(enters, (transition) => <>{go(transition.from)} → <code>{transition.event}</code></>)}</Section>
+    </>
+  );
+}
+
 // A machine, protocol or computation of the behaviour map, with its spec and the
 // module it is beside; or something outside the workspace, with the protocols it is in.
 function BehaviourProperties({ element, workspace, elements, onSelect, onSelectElement, onOpenMachine }) {
@@ -415,7 +445,9 @@ export default function Properties({ machine, onOpenMachine, whole, folder, modu
   return (
     <aside className="properties" aria-label="Properties">
       <button className="properties-close" type="button" aria-label="Close" onClick={onClose}>×</button>
-      {diagram
+      {diagram && element?.kind === "state"
+        ? <StateProperties path={machine} state={element.label} workspace={workspace} onSelectElement={onSelectElement} />
+        : diagram
         ? <MachineProperties path={machine} workspace={workspace} onSelect={onSelect} onOpenMachine={onOpenMachine} />
         : whole
         ? <WorkspaceProperties folder={folder} notes={notes} />
