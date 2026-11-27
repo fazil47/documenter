@@ -344,6 +344,17 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
   // box of what nothing links), by box id.
   const labelsRef = useRef(new Map());
   const [query, setQuery] = useState("");
+  // Search floats below the top bar while open: Cmd/Ctrl+F opens it, Escape closes it.
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    const open = (event) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== "f") return;
+      event.preventDefault();
+      setSearching(true);
+    };
+    window.addEventListener("keydown", open, true);
+    return () => window.removeEventListener("keydown", open, true);
+  }, []);
   // The graph whose initial layout has finished, so focus can be applied to it.
   const [readyGraph, setReadyGraph] = useState(null);
   const [focus, setFocus] = useState(focusFromUrl);
@@ -600,16 +611,7 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
             ))}
           </nav>
         )}
-        <form className="graph-search" onSubmit={search}>
-          <label className="sr-only" htmlFor="module-search">Find module</label>
-          <input
-            id="module-search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={machine ? "Find a state…" : view === "behaviour" ? "Find a machine, protocol, module…" : "Find a module…"}
-          />
-        </form>
-        <button type="button" onClick={() => graphRef.current?.animate(fullView(graphRef.current), cameraMove)}>Fit</button>
+        <button className="toolbar-end" type="button" onClick={() => graphRef.current?.animate(fullView(graphRef.current), cameraMove)}>Fit</button>
         <button type="button" onClick={resetLayout}>Reset layout</button>
         <button className={focus === WORKSPACE ? "toggle active" : "toggle"} type="button" aria-pressed={focus === WORKSPACE} onClick={() => focusOn(focus === WORKSPACE ? null : WORKSPACE)}>Notes</button>
       </header>
@@ -617,6 +619,24 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
         <div className="warning-strip">{workspace.warnings.length} analysis warning(s)</div>
       )}
       <div className="graph-stage">
+        {searching && (
+          <form className="graph-search" role="search" onSubmit={search}>
+            <label className="sr-only" htmlFor="module-search">Find</label>
+            <input
+              id="module-search"
+              autoFocus
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              // Escape closes the search only, not the focus behind it.
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                event.stopPropagation();
+                setSearching(false);
+              }}
+              placeholder={machine ? "Find a state…" : view === "behaviour" ? "Find a machine, protocol, module…" : "Find a module…"}
+            />
+          </form>
+        )}
         <div className="graph-canvas" ref={containerRef} aria-label={machine ? "State diagram" : view === "behaviour" ? "Behaviour map" : "Module dependency graph"} />
         {boxes.map((box) => (
           <div

@@ -139,8 +139,9 @@ input:focus, textarea:focus { border-color: var(--focus); box-shadow: 0 0 0 3px 
 .back-link { color: var(--text-muted); font-size: 0.88rem; }
 .graph-page, .editor-page, .drawing-page, .code-page { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
 .graph-toolbar { position: relative; z-index: 2; }
-.graph-search { margin-left: auto; }
-.graph-search input { width: min(32vw, 360px); padding: 0.52rem 0.75rem; }
+.toolbar-end { margin-left: auto; }
+.graph-search { position: absolute; top: 0.75rem; left: 50%; z-index: 3; transform: translateX(-50%); width: min(90%, 420px); padding: 0.35rem; background: var(--raised); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / 30%); }
+.graph-search input { width: 100%; padding: 0.52rem 0.75rem; }
 .graph-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .graph-canvas { position: absolute; inset: 0; background: radial-gradient(circle at 50% 45%, var(--canvas-glow) 0, var(--bg) 62%); }
 .box-label { position: absolute; top: 0; left: 0; z-index: 1; display: flex; align-items: center; gap: 0.4rem; color: var(--text-muted); font-size: 13px; font-weight: 700; white-space: nowrap; transform-origin: 0 0; pointer-events: none; }
@@ -274,8 +275,6 @@ button.toggle.active { color: var(--on-accent); background: var(--toggle-active)
 
 @media (max-width: 700px) {
   .topbar { gap: 0.55rem; padding: 0.55rem 0.7rem; }
-  .graph-search { order: 2; width: 100%; }
-  .graph-search input { width: 100%; }
   .document-list a { align-items: flex-start; flex-direction: column; }
   .editor-toolbar .back-link { width: calc(100% - 8rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .preview-shell { padding-left: 1rem; padding-right: 1rem; }
