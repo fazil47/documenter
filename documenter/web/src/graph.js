@@ -292,7 +292,10 @@ export function machineElements(workspace, path) {
   for (const { from, to, event } of machine.transitions) {
     const key = `${from} -> ${to}`;
     const existing = edges.get(key);
-    if (existing) existing.data.label += `\n${event}`;
+    // An event with several guards between the same two states is one line.
+    if (existing) {
+      if (!existing.data.label.split("\n").includes(event)) existing.data.label += `\n${event}`;
+    }
     else edges.set(key, { data: { id: key, source: id(from), target: id(to), label: event, transition: true } });
   }
   const start = machine.initial

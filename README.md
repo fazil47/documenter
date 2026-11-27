@@ -304,7 +304,11 @@ machines nested together; double-clicking it, or
 each arrow labelled with the events that take it, and its sidebar links the
 machines it is inside and contains. Clicking a state lists the events that keep
 the machine in it, those it leaves on and where they lead, and those that bring
-it there. Only these patterns are read: an event
+it there. Each comes with its guard, the model's own condition for that
+way where an event can go more than one: the `if` conditions choosing its
+target, with a definition's parameters filled in with what the event passes,
+and, where branches of an event start in the same state, the actions of
+imported machines each calls. Only these patterns are read: an event
 written otherwise is left out of the diagram, never guessed.
 
 A state model is a state machine whose invariants `npm run models` checks on

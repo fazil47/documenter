@@ -143,12 +143,14 @@ pub(crate) struct Machine {
     pub(super) children: Vec<String>,
 }
 
-/// `event` takes a machine from state `from` to state `to`.
+/// `event` takes a machine from state `from` to state `to`, when its `guard`,
+/// the model's own condition for this way, holds.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Transition {
     pub(super) from: String,
     pub(super) to: String,
     pub(super) event: String,
+    pub(super) guard: Option<String>,
 }
 
 /// One side of a protocol: modules of the workspace, or something outside it

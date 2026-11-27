@@ -260,10 +260,11 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
             transitions: model
                 .transitions
                 .iter()
-                .map(|(from, to, event)| Transition {
+                .map(|(from, to, event, guard)| Transition {
                     from: from.clone(),
                     to: to.clone(),
                     event: event.clone(),
+                    guard: guard.clone(),
                 })
                 .collect(),
             children,

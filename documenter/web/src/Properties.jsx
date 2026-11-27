@@ -350,7 +350,8 @@ function MachineProperties({ path, workspace, onSelect, onOpenMachine }) {
 
 // A state of the machine whose diagram is open: the events that keep the
 // machine in it, those that take it elsewhere, and those that bring it here,
-// each other state focusing it.
+// each with its guard, the model's own condition for that way, and each other
+// state focusing it.
 function StateProperties({ path, state, workspace, onSelectElement }) {
   const machine = machineSpecs(workspace).get(path)?.spec.machine;
   if (!machine) return null;
@@ -363,7 +364,16 @@ function StateProperties({ path, state, workspace, onSelectElement }) {
     </a>
   );
   const list = (transitions, render) => (transitions.length > 0
-    ? <ul className="plain-list">{transitions.map((transition) => <li key={`${transition.event} ${transition.from} ${transition.to}`}>{render(transition)}</li>)}</ul>
+    ? (
+      <ul className="plain-list transition-list">
+        {transitions.map((transition) => (
+          <li key={`${transition.event} ${transition.from} ${transition.to} ${transition.guard ?? ""}`}>
+            {render(transition)}
+            {transition.guard && <code className="guard">[{transition.guard}]</code>}
+          </li>
+        ))}
+      </ul>
+    )
     : <p className="empty-copy">None.</p>);
   return (
     <>

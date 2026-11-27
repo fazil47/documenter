@@ -6,6 +6,11 @@
 //! also be an `if` or a definition choosing among states; and a machine
 //! contains the machines it imports and calls actions of.
 //!
+//! A transition's guard is what picks it among the event's others: the `if`
+//! conditions on the way to its target, with a definition's parameters filled
+//! in with what the event passes, and, where an event branches, the actions of
+//! imported machines its branch calls. Guards are the model's own text.
+//!
 //! Only these patterns are read, not Quint as a whole: an event whose guard or
 //! target is written otherwise is left out, never guessed.
 
@@ -16,8 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Model {
     pub(super) states: Vec<String>,
     pub(super) initial: Option<String>,
-    /// `(from, to, event)`, in the order the events are declared.
-    pub(super) transitions: Vec<(String, String, String)>,
+    /// `(from, to, event, guard)`, in the order the events are declared.
+    pub(super) transitions: Vec<(String, String, String, Option<String>)>,
     /// Each import's name in this model and the path it is imported from.
     pub(super) imports: Vec<(String, String)>,
     pub(super) actions: BTreeSet<String>,
@@ -36,6 +41,7 @@ pub(super) fn read(source: &str) -> Model {
     let mut types = BTreeMap::new();
     let mut vars = Vec::new();
     let mut vals = BTreeMap::new();
+    let mut params = BTreeMap::new();
     let mut actions = Vec::new();
     for declaration in &declarations {
         let (keyword, rest) = declaration
@@ -60,8 +66,9 @@ pub(super) fn read(source: &str) -> Model {
             }
             "pure" | "def" => {
                 let rest = rest.strip_prefix("def").unwrap_or(rest).trim();
-                if let Some((_, body)) = split_definition(rest) {
+                if let Some((head, body)) = split_definition(rest) {
                     vals.insert(identifier(rest).to_owned(), body.to_owned());
+                    params.insert(identifier(rest).to_owned(), parameters(head));
                 }
             }
             "action" => {
@@ -91,14 +98,19 @@ pub(super) fn read(source: &str) -> Model {
     }) else {
         return model;
     };
-    let machine = Machine { var, states, vals };
+    let machine = Machine {
+        var,
+        states,
+        vals,
+        params,
+    };
     for (name, body) in &actions {
         if name == "init" {
             model.initial = machine
                 .branches(body)
                 .into_iter()
                 .flat_map(|branch| branch.to.unwrap_or_default())
-                .find_map(|target| match target {
+                .find_map(|(target, _)| match target {
                     Target::State(state) => Some(state),
                     Target::Same => None,
                 });
@@ -107,8 +119,8 @@ pub(super) fn read(source: &str) -> Model {
         if name == "keep" || name == "step" {
             continue;
         }
-        for (from, to) in machine.transitions(body) {
-            let transition = (from, to, name.clone());
+        for (from, to, guard) in machine.transitions(body) {
+            let transition = (from, to, name.clone(), guard);
             if !model.transitions.contains(&transition) {
                 model.transitions.push(transition);
             }
@@ -123,6 +135,8 @@ struct Machine {
     states: Vec<String>,
     /// The module's `val`s and definitions, by name.
     vals: BTreeMap<String, String>,
+    /// Each definition's parameters, by its name.
+    params: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -133,32 +147,61 @@ enum Target {
 }
 
 /// One way through an action: the states it can start in (any, if not
-/// guarded), and the states it can leave the machine in.
+/// guarded), the states it can leave the machine in, each with the conditions
+/// that pick it, and the imported machines' actions it calls.
 #[derive(Debug, Clone)]
 struct Branch {
     from: Option<BTreeSet<String>>,
-    to: Option<Vec<Target>>,
+    to: Option<Vec<(Target, Vec<String>)>>,
+    calls: Vec<String>,
 }
 
 impl Machine {
-    fn transitions(&self, body: &str) -> Vec<(String, String)> {
+    fn transitions(&self, body: &str) -> Vec<(String, String, Option<String>)> {
         let mut transitions = Vec::new();
-        for branch in self.branches(body) {
+        let branches = self.branches(body);
+        // Calls tell apart branches that can start in the same state; otherwise
+        // they are what the event does, not which way it goes.
+        let overlap = |a: &Option<BTreeSet<String>>, b: &Option<BTreeSet<String>>| match (a, b) {
+            (Some(a), Some(b)) => !a.is_disjoint(b),
+            _ => true,
+        };
+        let shared = branches
+            .iter()
+            .enumerate()
+            .map(|(index, branch)| {
+                branches
+                    .iter()
+                    .enumerate()
+                    .any(|(other, rival)| other != index && overlap(&branch.from, &rival.from))
+            })
+            .collect::<Vec<_>>();
+        for (branch, branching) in branches.into_iter().zip(shared) {
             let Some(targets) = branch.to else { continue };
             // Unguarded and unchanged: the event passes through, not a transition.
-            if branch.from.is_none() && targets == [Target::Same] {
+            if branch.from.is_none() && targets.iter().all(|(target, _)| *target == Target::Same) {
                 continue;
             }
             let from = branch
                 .from
                 .unwrap_or_else(|| self.states.iter().cloned().collect());
-            for target in &targets {
+            for (target, conditions) in &targets {
+                let calls = if branching {
+                    branch.calls.clone()
+                } else {
+                    Vec::new()
+                };
+                let parts = calls
+                    .into_iter()
+                    .chain(conditions.iter().cloned())
+                    .collect::<Vec<_>>();
+                let guard = (!parts.is_empty()).then(|| parts.join(" and "));
                 for state in self.states.iter().filter(|state| from.contains(*state)) {
                     let target = match target {
                         Target::State(target) => target.clone(),
                         Target::Same => state.clone(),
                     };
-                    transitions.push((state.clone(), target));
+                    transitions.push((state.clone(), target, guard.clone()));
                 }
             }
         }
@@ -175,6 +218,7 @@ impl Machine {
         let mut level = Branch {
             from: None,
             to: None,
+            calls: Vec::new(),
         };
         let mut nested = Vec::new();
         for item in items {
@@ -185,7 +229,9 @@ impl Machine {
             } else if let Some(to) = self.assignment(item) {
                 level.to = Some(to);
             } else if item == "keep" {
-                level.to = Some(vec![Target::Same]);
+                level.to = Some(vec![(Target::Same, Vec::new())]);
+            } else if let Some(call) = imported_call(item) {
+                level.calls.push(call);
             } else if let Some(from) = self.guard(item, 0) {
                 level.from = Some(match level.from {
                     Some(before) => before.intersection(&from).cloned().collect(),
@@ -206,12 +252,13 @@ impl Machine {
                     (outer, inner) => inner.or_else(|| outer.clone()),
                 },
                 to: branch.to.or_else(|| level.to.clone()),
+                calls: level.calls.iter().chain(&branch.calls).cloned().collect(),
             })
             .collect()
     }
 
-    /// The states `var' = value` can lead to.
-    fn assignment(&self, item: &str) -> Option<Vec<Target>> {
+    /// The states `var' = value` can lead to, each with its conditions.
+    fn assignment(&self, item: &str) -> Option<Vec<(Target, Vec<String>)>> {
         let value = item
             .strip_prefix(&format!("{}'", self.var))?
             .trim_start()
@@ -219,15 +266,17 @@ impl Machine {
         self.targets(value, 0)
     }
 
-    /// The states `value` can be: a state, the current one (`var`), either
-    /// side of an `if`, or what a definition it calls can return.
-    fn targets(&self, value: &str, depth: usize) -> Option<Vec<Target>> {
+    /// The states `value` can be, each with the conditions that pick it: a
+    /// state, the current one (`var`), either side of an `if`, or what a
+    /// definition it calls can return, its parameters filled in with the
+    /// call's arguments.
+    fn targets(&self, value: &str, depth: usize) -> Option<Vec<(Target, Vec<String>)>> {
         let value = value.trim();
         if value == self.var {
-            return Some(vec![Target::Same]);
+            return Some(vec![(Target::Same, Vec::new())]);
         }
         if self.states.iter().any(|state| state == value) {
-            return Some(vec![Target::State(value.to_owned())]);
+            return Some(vec![(Target::State(value.to_owned()), Vec::new())]);
         }
         if depth > 4 {
             return None;
@@ -235,17 +284,36 @@ impl Machine {
         if let Some(rest) = value.strip_prefix("if") {
             let rest = rest.trim_start();
             let condition_end = rest.starts_with('(').then(|| closing(rest, 0)).flatten()?;
+            let condition = one_line(&rest[1..condition_end]);
             let (then, otherwise) = split_else(&rest[condition_end + 1..])?;
-            let mut targets = self.targets(then, depth + 1)?;
-            for target in self.targets(otherwise, depth + 1)? {
-                if !targets.contains(&target) {
-                    targets.push(target);
+            let mut targets = Vec::new();
+            for (side, holds) in [(then, true), (otherwise, false)] {
+                for (target, mut conditions) in self.targets(side, depth + 1)? {
+                    let condition = if holds {
+                        condition.clone()
+                    } else {
+                        format!("not({condition})")
+                    };
+                    conditions.insert(0, condition);
+                    targets.push((target, conditions));
                 }
             }
             return Some(targets);
         }
-        let body = self.vals.get(identifier(value))?;
-        self.targets(body, depth + 1)
+        let name = identifier(value);
+        let body = self.vals.get(name)?;
+        let arguments = &value[name.len()..];
+        let body = match (arguments.starts_with('('), self.params.get(name)) {
+            (true, Some(params)) if closing(arguments, 0) == Some(arguments.len() - 1) => {
+                substitute(
+                    body,
+                    params,
+                    &split_items(&arguments[1..arguments.len() - 1]),
+                )
+            }
+            _ => body.clone(),
+        };
+        self.targets(&body, depth + 1)
     }
 
     /// The states a condition allows, from its `var == State` and
@@ -321,6 +389,68 @@ fn declarations(text: &str) -> Vec<String> {
         }
     }
     declarations
+}
+
+/// A call to an action of an imported module, `name::action` or
+/// `name::action(arguments)`, as written; `keep` and `init` are not.
+fn imported_call(item: &str) -> Option<String> {
+    let module = identifier(item);
+    let rest = item[module.len()..].strip_prefix("::")?;
+    let action = identifier(rest);
+    let after = rest[action.len()..].trim();
+    let whole =
+        after.is_empty() || (after.starts_with('(') && closing(after, 0) == Some(after.len() - 1));
+    (!module.is_empty() && whole && !matches!(action, "keep" | "init")).then(|| one_line(item))
+}
+
+/// `text` with its whitespace runs, line breaks included, as single spaces.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The parameter names of a definition's head, `name(a: A, b: B): T`.
+fn parameters(head: &str) -> Vec<String> {
+    let Some(open) = head.find('(') else {
+        return Vec::new();
+    };
+    let Some(close) = closing(head, open) else {
+        return Vec::new();
+    };
+    split_items(&head[open + 1..close])
+        .into_iter()
+        .map(|parameter| identifier(parameter.trim()).to_owned())
+        .collect()
+}
+
+/// `body` with each of `params` replaced by its argument: whole identifiers
+/// only, not members such as `x.held` or another module's `m::held`.
+fn substitute(body: &str, params: &[String], arguments: &[&str]) -> String {
+    let mut result = String::new();
+    let mut rest = body;
+    while let Some(character) = rest.chars().next() {
+        let word = identifier(rest);
+        if word.is_empty() {
+            result.push(character);
+            rest = &rest[character.len_utf8()..];
+            continue;
+        }
+        let member =
+            result.ends_with('.') || result.ends_with("::") || rest[word.len()..].starts_with("::");
+        match params.iter().position(|param| param == word) {
+            Some(index) if !member && index < arguments.len() => {
+                // Bracketed when it has spaces, so it keeps its meaning wherever it goes.
+                let argument = one_line(arguments[index]);
+                if argument.contains(' ') {
+                    result.push_str(&format!("({argument})"));
+                } else {
+                    result.push_str(&argument);
+                }
+            }
+            _ => result.push_str(word),
+        }
+        rest = &rest[word.len()..];
+    }
+    result
 }
 
 /// `then else otherwise`, split at its top-level `else`.
@@ -531,8 +661,12 @@ module door {
   }
   action tick = all { doorState' = doorState, count' = count + 1 }
   pure def after(n: int): DoorState = if (n > 3) Locked else Closed
-  action slam(n: int): bool = all { doorState == Opened, doorState' = after(n) }
+  action slam(force: int): bool = all { doorState == Opened, doorState' = after(force + 1) }
   action jiggle = all { doorState != Opened, doorState' = if (count > 0) Opened else doorState }
+  action bang = any {
+    all { doorState == Opened, lock::jam, doorState' = Locked },
+    all { doorState == Opened, lock::slip, keep },
+  }
   action step = any { open, close, lockIt, knock, tick }
 }
 "#;
@@ -545,7 +679,10 @@ module door {
         let transitions = model
             .transitions
             .iter()
-            .map(|(from, to, event)| format!("{from} -{event}-> {to}"))
+            .map(|(from, to, event, guard)| match guard {
+                Some(guard) => format!("{from} -{event} [{guard}]-> {to}"),
+                None => format!("{from} -{event}-> {to}"),
+            })
             .collect::<Vec<_>>();
         assert_eq!(
             transitions,
@@ -558,12 +695,14 @@ module door {
                 "Locked -knock-> Opened",
                 "Closed -knock-> Closed",
                 "Locked -knock-> Locked",
-                "Opened -slam-> Locked",
-                "Opened -slam-> Closed",
-                "Closed -jiggle-> Opened",
-                "Locked -jiggle-> Opened",
-                "Closed -jiggle-> Closed",
-                "Locked -jiggle-> Locked",
+                "Opened -slam [(force + 1) > 3]-> Locked",
+                "Opened -slam [not((force + 1) > 3)]-> Closed",
+                "Closed -jiggle [count > 0]-> Opened",
+                "Locked -jiggle [count > 0]-> Opened",
+                "Closed -jiggle [not(count > 0)]-> Closed",
+                "Locked -jiggle [not(count > 0)]-> Locked",
+                "Opened -bang [lock::jam]-> Locked",
+                "Opened -bang [lock::slip]-> Opened",
             ]
         );
         assert_eq!(model.imports, [("lock".to_owned(), "./lock".to_owned())]);
