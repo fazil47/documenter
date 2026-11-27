@@ -129,7 +129,8 @@ red ghosts. Committing, checking out or staging updates the colours.
 
 Source pages mark the same changes, line by line, in the editor's gutter:
 green bars for added lines, amber for changed ones, and a red tick where lines
-were removed. **Changes** in the top bar, or `g o` in Helix mode as in Zed,
+were removed; a change already staged in full is a little fainter, as in Zed,
+and one only partly staged counts as unstaged. **Changes** in the top bar, or `g o` in Helix mode as in Zed,
 shows them inline: new lines on a green background, with the lines they
 replaced or removed shown in red where they were. In Helix mode `]g` and `[g`
 select the next and previous change.

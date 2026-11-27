@@ -565,6 +565,8 @@ struct SourceBaseResponse {
     repository: bool,
     /// The file as of the last commit; null for a file it does not have.
     base: Option<String>,
+    /// The file as staged; null for a file the index does not have.
+    index: Option<String>,
 }
 
 /// A source file as of the last commit, for showing what changed since.
@@ -580,7 +582,10 @@ async fn get_source_base(
         .map_err(|error| ApiError::internal("reading the last commit", error))?;
     Ok(Json(SourceBaseResponse {
         repository: committed.is_some(),
-        base: committed.flatten(),
+        base: committed
+            .as_ref()
+            .and_then(|committed| committed.head.clone()),
+        index: committed.and_then(|committed| committed.index),
     }))
 }
 

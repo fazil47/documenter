@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { changeStyles, lineChanges, removedAnnotations } from "./gitChanges.js";
+import { changeStyles, lineChanges, markStaged, removedAnnotations } from "./gitChanges.js";
 
 describe("lineChanges", () => {
   it("finds added, modified and deleted lines since the last commit", () => {
@@ -33,6 +33,17 @@ describe("changeStyles and removedAnnotations", () => {
   });
 
   it("puts removed lines after the line before them", () => {
-    expect(removedAnnotations(changes)).toEqual([{ lineNumber: 3, metadata: { removed: ["gone"] } }]);
+    expect(removedAnnotations(changes)).toEqual([{ lineNumber: 3, metadata: { removed: ["gone"], staged: false } }]);
+  });
+});
+
+describe("markStaged", () => {
+  it("counts a change as staged only when the index has all of it", () => {
+    const base = "a\nb\nc\nd\ne\n";
+    const index = "A\nb\nc\nD\ne\n";
+    const text = "A\nb\nc\nD!\ne\nf\n";
+    const changes = markStaged(lineChanges(base, text), lineChanges(index, text));
+    expect(changes.map((change) => [change.start, change.staged])).toEqual([[0, true], [3, false], [5, false]]);
+    expect(changeStyles(changes, false)).toContain("color-mix(in srgb, var(--git-modified) 45%, transparent)");
   });
 });

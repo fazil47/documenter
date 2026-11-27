@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, routes } from "./api.js";
-import { lineChanges } from "./gitChanges.js";
+import { lineChanges, markStaged } from "./gitChanges.js";
 import LocationPicker from "./LocationPicker.jsx";
 import useHelixSetting from "./helixSetting.js";
 import PierreEditor from "./PierreEditor.jsx";
@@ -134,8 +134,10 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
   const [editor, setEditor] = useState(undefined);
   const draft = useRef("");
   // The file as of the last commit (null if it does not have the file), or
-  // undefined outside a git repository, and what changed in the text since.
+  // undefined outside a git repository, and what changed in the text since;
+  // `index` is the file as staged, to tell staged changes from the rest.
   const [base, setBase] = useState(undefined);
+  const [index, setIndex] = useState(null);
   const [text, setText] = useState("");
   const [showChanges, setShowChanges] = useState(false);
   const saveRequested = useRef(false);
@@ -173,7 +175,11 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
   useEffect(() => {
     let cancelled = false;
     api("/api/source-base", {}, { module: moduleId, file: testFile })
-      .then((answer) => { if (!cancelled) setBase(answer.repository ? answer.base : undefined); })
+      .then((answer) => {
+        if (cancelled) return;
+        setBase(answer.repository ? answer.base : undefined);
+        setIndex(answer.index);
+      })
       .catch(() => { if (!cancelled) setBase(undefined); });
     return () => { cancelled = true; };
   }, [moduleId, testFile, workspaceRevision]);
@@ -185,9 +191,12 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
       setChanges([]);
       return undefined;
     }
-    const timer = setTimeout(() => setChanges(lineChanges(base, text, source?.path)), 150);
+    const timer = setTimeout(() => {
+      const name = source?.path;
+      setChanges(markStaged(lineChanges(base, text, name), lineChanges(index, text, name)));
+    }, 150);
     return () => clearTimeout(timer);
-  }, [base, text, source?.path]);
+  }, [base, index, text, source?.path]);
 
   useEffect(() => {
     if (seenWorkspaceRevision.current === workspaceRevision || !source) return;

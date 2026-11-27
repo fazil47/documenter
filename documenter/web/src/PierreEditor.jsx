@@ -26,7 +26,7 @@ const fileOptions = {
 
 // Lines a change removed, shown inline where they were (see `removedAnnotations`).
 function renderRemoved(annotation) {
-  return <pre className="git-removed-lines">{annotation.metadata.removed.join("\n")}</pre>;
+  return <pre className={`git-removed-lines ${annotation.metadata.staged ? "staged" : ""}`}>{annotation.metadata.removed.join("\n")}</pre>;
 }
 
 const MODE_LABELS = { normal: "NOR", insert: "INS", select: "SEL" };

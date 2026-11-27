@@ -264,9 +264,15 @@ fn module_of(workspace: &Workspace, path: &Path) -> Option<(String, Option<Strin
     })
 }
 
-/// `path` as of the last commit: `None` outside a git repository (or without
-/// git), `Some(None)` for a file the last commit does not have, such as a new one.
-pub(crate) fn committed_text(path: &Path) -> Option<Option<String>> {
+/// `path` as of the last commit and as staged, each `None` when the commit or
+/// the index does not have it (a new file, or one not added).
+pub(crate) struct Committed {
+    pub(crate) head: Option<String>,
+    pub(crate) index: Option<String>,
+}
+
+/// `path` as committed and staged; `None` outside a git repository, or without git.
+pub(crate) fn committed_text(path: &Path) -> Option<Committed> {
     let folder = path.parent()?;
     let repository = git_text(folder, &["rev-parse", "--show-toplevel"])
         .and_then(|top| PathBuf::from(top.trim()).canonicalize().ok())?;
@@ -276,10 +282,13 @@ pub(crate) fn committed_text(path: &Path) -> Option<Option<String>> {
         .ok()?
         .to_string_lossy()
         .replace('\\', "/");
-    Some(
-        git(&repository, &["show", &format!("HEAD:{relative}")])
-            .and_then(|bytes| String::from_utf8(bytes).ok()),
-    )
+    let show = |object: String| {
+        git(&repository, &["show", &object]).and_then(|bytes| String::from_utf8(bytes).ok())
+    };
+    Some(Committed {
+        head: show(format!("HEAD:{relative}")),
+        index: show(format!(":{relative}")),
+    })
 }
 
 /// The workspace as of `commit`, analyzed from a copy of its files.
@@ -459,16 +468,20 @@ mod tests {
                 "first",
             ],
         );
+        write(root, "src/lib.rs", "staged\n");
+        run(root, &["add", "src/lib.rs"]);
         write(root, "src/lib.rs", "new\n");
         write(root, "src/fresh.rs", "fresh\n");
+        let lib = committed_text(&root.join("src/lib.rs")).unwrap();
         assert_eq!(
-            committed_text(&root.join("src/lib.rs")),
-            Some(Some("old\n".to_owned()))
+            (lib.head.as_deref(), lib.index.as_deref()),
+            (Some("old\n"), Some("staged\n"))
         );
-        assert_eq!(committed_text(&root.join("src/fresh.rs")), Some(None));
+        let fresh = committed_text(&root.join("src/fresh.rs")).unwrap();
+        assert_eq!((fresh.head, fresh.index), (None, None));
         let outside = tempfile::tempdir().unwrap();
         write(outside.path(), "a.rs", "a\n");
-        assert_eq!(committed_text(&outside.path().join("a.rs")), None);
+        assert!(committed_text(&outside.path().join("a.rs")).is_none());
     }
 
     #[test]
