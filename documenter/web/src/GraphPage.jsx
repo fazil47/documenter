@@ -5,7 +5,7 @@ import elk from "cytoscape-elk";
 import { routes, WORKSPACE } from "./api.js";
 import LanguageIcon from "./LanguageIcon.jsx";
 import Properties from "./Properties.jsx";
-import { behaviourElements, boxId, boxName, graphElements, shownModule } from "./graph.js";
+import { behaviourElements, boxId, boxName, graphElements, machineElements, machineName, shownModule } from "./graph.js";
 
 cytoscape.use(elk);
 
@@ -48,7 +48,21 @@ const behaviourLayout = {
     : {}),
 };
 
-const layoutFor = (view) => (view === "behaviour" ? behaviourLayout : layoutOptions);
+// A state diagram reads left to right, from its initial state.
+const machineLayout = {
+  ...layoutOptions,
+  elk: {
+    ...layoutOptions.elk,
+    "elk.spacing.nodeNode": "64",
+    "elk.layered.spacing.nodeNodeBetweenLayers": "140",
+    "elk.edgeRouting": "POLYLINE",
+  },
+};
+
+// The machine a view shows its state diagram of (`machine:<path>`), or null.
+const viewedMachine = (view) => (view.startsWith("machine:") ? view.slice("machine:".length) : null);
+
+const layoutFor = (view) => (view === "behaviour" ? behaviourLayout : viewedMachine(view) ? machineLayout : layoutOptions);
 
 // Camera moves, and Reset layout's node moves.
 const animation = { animate: true, animationDuration: 450, animationEasing: "ease-in-out-cubic" };
@@ -74,9 +88,11 @@ function focusFromUrl() {
   return new URLSearchParams(window.location.search).get("focus");
 }
 
-// Which map the page shows: the modules, or their behaviour (`?view=behaviour`).
+// Which map the page shows: the modules, their behaviour (`?view=behaviour`), or
+// one machine's state diagram (`?view=machine:<path>`).
 function viewFromUrl() {
-  return new URLSearchParams(window.location.search).get("view") === "behaviour" ? "behaviour" : "modules";
+  const view = new URLSearchParams(window.location.search).get("view") ?? "";
+  return view === "behaviour" || viewedMachine(view) ? view : "modules";
 }
 
 // The viewport that centers the whole graph, zoomed to fit but never past full
@@ -216,6 +232,40 @@ function graphStyle() {
       style: { "border-style": "dashed", "border-color": color("--text-faint") },
     },
     {
+      // A machine containing others: its name above them.
+      selector: "node[kind = 'machine']:parent",
+      style: { "text-valign": "top", "text-halign": "center", "text-margin-y": -6, padding: "24px", "background-color": color("--surface"), "background-opacity": 0.6 },
+    },
+    // A machine's state diagram (see `machineElements`).
+    {
+      selector: "node[kind = 'state']",
+      style: { shape: "round-rectangle", height: 40, "border-width": 2, "border-color": "#0f766e" },
+    },
+    {
+      selector: "node[?initial]",
+      style: { "border-width": 3 },
+    },
+    {
+      selector: "node[kind = 'start']",
+      style: { shape: "ellipse", width: 14, height: 14, "background-color": color("--text"), "border-width": 0 },
+    },
+    {
+      selector: "edge[?transition]",
+      style: {
+        label: "data(label)",
+        "text-wrap": "wrap",
+        "font-family": "IBM Plex Mono, ui-monospace, monospace",
+        "font-size": 10,
+        color: color("--text-soft"),
+        "text-background-color": color("--bg"),
+        "text-background-opacity": 0.85,
+        "text-background-padding": "2px",
+        "loop-direction": "-45deg",
+        "loop-sweep": "-60deg",
+        "control-point-step-size": 60,
+      },
+    },
+    {
       selector: "edge[?uses]",
       style: { "target-arrow-shape": "triangle", "arrow-scale": 0.8 },
     },
@@ -276,7 +326,11 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
   // Kept by content: the workspace reloads on every change (a note saved, a
   // file edited), and a new graph is laid out afresh, losing what was moved.
   const elementsJson = useMemo(
-    () => JSON.stringify(view === "behaviour" ? behaviourElements(workspace) : graphElements(workspace, changes)),
+    () => JSON.stringify(
+      view === "behaviour" ? behaviourElements(workspace)
+        : viewedMachine(view) ? machineElements(workspace, viewedMachine(view))
+          : graphElements(workspace, changes),
+    ),
     [workspace, changes, view],
   );
   const elements = useMemo(() => JSON.parse(elementsJson), [elementsJson]);
@@ -285,7 +339,8 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
   const group = view === "modules" ? focusedGroup(workspace, focus) : null;
   // A folded module has no node of its own, so the node showing it is
   // highlighted; the sidebar still shows the folded module.
-  const focused = focus && (view === "behaviour" ? focus : group ? boxId(group) : shownModule(workspace, focus));
+  const focused = focus && (view !== "modules" ? focus : group ? boxId(group) : shownModule(workspace, focus));
+  const machine = viewedMachine(view);
 
   // Focus changes are browser history entries, so back steps out of them.
   const focusOn = useCallback((id) => {
@@ -300,7 +355,7 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
   // view opens focused on.
   const showView = useCallback((next, focusing = null) => {
     if (next === view && !focusing) return;
-    window.history.pushState(null, "", routes.graph({ view: next === "behaviour" ? next : "", focus: focusing ?? "" }));
+    window.history.pushState(null, "", routes.graph({ view: next === "modules" ? "" : next, focus: focusing ?? "" }));
     setFocus(focusing);
     setView(next);
   }, [view]);
@@ -349,6 +404,8 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
       layout: { name: "preset" },
     });
     graph.on("tap", "node[item]", (event) => focusOn(event.target.data("item")));
+    // Double-clicking a machine drills into its state diagram.
+    graph.on("dbltap", "node[kind = 'machine']", (event) => showView(`machine:${event.target.data("path")}`));
     // A crate's or package's box focuses it as a whole.
     graph.on("tap", "node[box][language]", (event) => focusOn(event.target.id()));
     graph.on("tap", (event) => {
@@ -442,7 +499,7 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
       graphRef.current = null;
       graph.destroy();
     };
-  }, [elements, view, focusOn]);
+  }, [elements, view, focusOn, showView]);
 
   // Before paint, so a page opened already focused never shows the full graph.
   useLayoutEffect(() => {
@@ -458,7 +515,7 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
     const node = focused ? graph.getElementById(focused) : graph.collection();
     // A box keeps its modules, and what they depend on.
     const own = node.union(node.descendants());
-    const kept = view === "behaviour" ? node.closedNeighborhood() : own.union(own.successors());
+    const kept = view !== "modules" ? node.closedNeighborhood() : own.union(own.successors());
     graph.batch(() => {
       clearFocus(graph);
       if (node.empty()) return;
@@ -501,15 +558,16 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
         <a className="brand" href={routes.graph()}>{folder}</a>
         <div className="mode-toggle" role="group" aria-label="Map">
           <button className={view === "modules" ? "active" : ""} type="button" onClick={() => showView("modules")}>Modules</button>
-          <button className={view === "behaviour" ? "active" : ""} type="button" onClick={() => showView("behaviour")}>Behaviour</button>
+          <button className={view !== "modules" ? "active" : ""} type="button" onClick={() => showView("behaviour")}>Behaviour</button>
         </div>
+        {machine && <span className="map-crumb">› {machineName(machine)}</span>}
         <form className="graph-search" onSubmit={search}>
           <label className="sr-only" htmlFor="module-search">Find module</label>
           <input
             id="module-search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder={view === "behaviour" ? "Find a machine, protocol, module…" : "Find a module…"}
+            placeholder={machine ? "Find a state…" : view === "behaviour" ? "Find a machine, protocol, module…" : "Find a module…"}
           />
         </form>
         <button type="button" onClick={() => graphRef.current?.animate(fullView(graphRef.current), cameraMove)}>Fit</button>
@@ -520,7 +578,7 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
         <div className="warning-strip">{workspace.warnings.length} analysis warning(s)</div>
       )}
       <div className="graph-stage">
-        <div className="graph-canvas" ref={containerRef} aria-label={view === "behaviour" ? "Behaviour map" : "Module dependency graph"} />
+        <div className="graph-canvas" ref={containerRef} aria-label={machine ? "State diagram" : view === "behaviour" ? "Behaviour map" : "Module dependency graph"} />
         {boxes.map((box) => (
           <div
             key={box.id}
@@ -537,11 +595,13 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
         ))}
         {focus && (
           <Properties
+            machine={machine}
+            onOpenMachine={(path) => showView(`machine:${path}`)}
             whole={focus === WORKSPACE}
             folder={folder}
             moduleId={view === "modules" && !group ? focus : null}
             group={group}
-            element={view === "behaviour" ? elements.find((element) => element.data.id === focus)?.data : null}
+            element={view !== "modules" ? elements.find((element) => element.data.id === focus)?.data : null}
             workspace={workspace}
             notes={notes}
             elements={elements}

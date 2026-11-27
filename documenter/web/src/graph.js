@@ -115,7 +115,9 @@ export function behaviourElements(workspace) {
     for (const spec of module.state_models.filter((model) => model.participants.length === 0)) {
       const id = `machine:${spec.path}`;
       machines.set(module.id, [...(machines.get(module.id) ?? []), id]);
-      nodes.push({ data: { id, item: id, kind: "machine", label: `${stem(spec.path)}\n${module.name}`, module: module.id, path: spec.path, fileBacked: true } });
+      // Named by its model, and by its module unless that has the same name.
+      const label = stem(spec.path) === module.name ? module.name : `${stem(spec.path)}\n${module.name}`;
+      nodes.push({ data: { id, item: id, kind: "machine", label, module: module.id, path: spec.path, fileBacked: true } });
     }
     for (const oracle of module.oracles) {
       const id = `oracle:${oracle.path}`;
@@ -177,9 +179,71 @@ export function behaviourElements(workspace) {
     }
   }
 
+  // A machine sits inside the machine that contains it, which needs no `uses`
+  // line to either.
+  const containers = machineContainers(workspace);
+  const within = (id, ancestor) => {
+    for (let current = containers.get(id); current; current = containers.get(current)) if (current === ancestor) return true;
+    return false;
+  };
+  for (const node of nodes) {
+    const container = node.data.kind === "machine" && containers.get(node.data.path);
+    if (container) node.data.parent = `machine:${container}`;
+  }
+  for (const [id, edge] of edges) {
+    if (!edge.data.uses) continue;
+    const [source, target] = [edge.data.source, edge.data.target].map((end) => end.replace(/^machine:/u, ""));
+    if (within(source, target) || within(target, source)) edges.delete(id);
+  }
+
   const linked = new Set([...edges.values()].flatMap((edge) => [edge.data.source, edge.data.target]));
+  for (const node of nodes) if (node.data.parent) linked.add(node.data.id).add(node.data.parent);
   const apart = nodes.filter((node) => !linked.has(node.data.id));
   for (const node of apart) node.data.parent = "__unlinked__";
   const box = apart.length > 0 ? [{ data: { id: "__unlinked__", label: "linked to nothing yet", box: true } }] : [];
   return [...box, ...nodes, ...edges.values()];
+}
+
+// Each machine's spec, by its path, with the module it is beside.
+export function machineSpecs(workspace) {
+  const specs = new Map();
+  for (const module of workspace.modules) {
+    for (const spec of module.state_models) if (spec.machine) specs.set(spec.path, { spec, module });
+  }
+  return specs;
+}
+
+// The machine containing each machine that is contained, by path.
+export function machineContainers(workspace) {
+  const containers = new Map();
+  for (const [path, { spec }] of machineSpecs(workspace)) {
+    for (const child of spec.machine.children) containers.set(child, path);
+  }
+  return containers;
+}
+
+// A machine's name: its model's file name.
+export const machineName = (path) => stem(path);
+
+// The state diagram of the machine at `path`: its states, a dot pointing at the
+// initial one, and its transitions, each pair of states joined by one arrow
+// labelled with every event that takes it.
+export function machineElements(workspace, path) {
+  const machine = machineSpecs(workspace).get(path)?.spec.machine;
+  if (!machine) return [];
+  const id = (state) => `state:${state}`;
+  const nodes = machine.states.map((state) => ({
+    data: { id: id(state), item: id(state), kind: "state", label: state, fileBacked: true, ...(state === machine.initial && { initial: true }) },
+  }));
+  const edges = new Map();
+  for (const { from, to, event } of machine.transitions) {
+    const key = `${from} -> ${to}`;
+    const existing = edges.get(key);
+    if (existing) existing.data.label += `\n${event}`;
+    else edges.set(key, { data: { id: key, source: id(from), target: id(to), label: event, transition: true } });
+  }
+  const start = machine.initial
+    ? [{ data: { id: "__start__", kind: "start" } }, { data: { id: "__start__ -> initial", source: "__start__", target: id(machine.initial) } }]
+    : [];
+  return [...start, ...nodes, ...edges.values()];
 }

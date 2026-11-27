@@ -1,0 +1,583 @@
+//! A Quint state machine's states and transitions, read from a model that
+//! follows the statechart conventions: its states are a type named
+//! `<Machine>State`, held in one `var` of that type; each action is an event,
+//! guarding on `var == From` (directly or through the module's `val`s) and
+//! setting `var' = To`, or leaving it (`var' = var`, or `keep`), where `To` may
+//! also be an `if` or a definition choosing among states; and a machine
+//! contains the machines it imports and calls actions of.
+//!
+//! Only these patterns are read, not Quint as a whole: an event whose guard or
+//! target is written otherwise is left out, never guessed.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What a Quint model declares, as far as diagrams need it.
+#[derive(Debug, Default)]
+pub(super) struct Model {
+    pub(super) states: Vec<String>,
+    pub(super) initial: Option<String>,
+    /// `(from, to, event)`, in the order the events are declared.
+    pub(super) transitions: Vec<(String, String, String)>,
+    /// Each import's name in this model and the path it is imported from.
+    pub(super) imports: Vec<(String, String)>,
+    pub(super) actions: BTreeSet<String>,
+    /// The `name::action` references to imported modules, as `(name, action)`.
+    pub(super) calls: BTreeSet<(String, String)>,
+}
+
+const KEYWORDS: [&str; 11] = [
+    "action", "val", "def", "pure", "var", "type", "import", "export", "const", "temporal", "run",
+];
+
+pub(super) fn read(source: &str) -> Model {
+    let text = without_comments(source);
+    let declarations = declarations(&text);
+    let mut model = Model::default();
+    let mut types = BTreeMap::new();
+    let mut vars = Vec::new();
+    let mut vals = BTreeMap::new();
+    let mut actions = Vec::new();
+    for declaration in &declarations {
+        let (keyword, rest) = declaration
+            .split_once(char::is_whitespace)
+            .unwrap_or((declaration, ""));
+        let rest = rest.trim();
+        match keyword {
+            "type" => {
+                if let Some((name, variants)) = rest.split_once('=') {
+                    types.insert(name.trim().to_owned(), variant_names(variants));
+                }
+            }
+            "var" => {
+                if let Some((name, type_name)) = rest.split_once(':') {
+                    vars.push((name.trim().to_owned(), type_name.trim().to_owned()));
+                }
+            }
+            "val" => {
+                if let Some((name, body)) = rest.split_once('=') {
+                    vals.insert(name.trim().to_owned(), body.trim().to_owned());
+                }
+            }
+            "pure" | "def" => {
+                let rest = rest.strip_prefix("def").unwrap_or(rest).trim();
+                if let Some((_, body)) = split_definition(rest) {
+                    vals.insert(identifier(rest).to_owned(), body.to_owned());
+                }
+            }
+            "action" => {
+                let name = identifier(rest);
+                if let Some((_, body)) = split_definition(rest) {
+                    actions.push((name.to_owned(), body.to_owned()));
+                }
+                model.actions.insert(name.to_owned());
+            }
+            "import" => {
+                if let Some(import) = import(rest) {
+                    model.imports.push(import);
+                }
+            }
+            _ => {}
+        }
+    }
+    model.calls = qualified_names(&text)
+        .into_iter()
+        .filter(|(name, _)| model.imports.iter().any(|(alias, _)| alias == name))
+        .collect();
+    let Some((var, states)) = vars.iter().find_map(|(var, type_name)| {
+        let states = types
+            .get(type_name)
+            .filter(|_| type_name.ends_with("State"))?;
+        Some((var.clone(), states.clone()))
+    }) else {
+        return model;
+    };
+    let machine = Machine { var, states, vals };
+    for (name, body) in &actions {
+        if name == "init" {
+            model.initial = machine
+                .branches(body)
+                .into_iter()
+                .flat_map(|branch| branch.to.unwrap_or_default())
+                .find_map(|target| match target {
+                    Target::State(state) => Some(state),
+                    Target::Same => None,
+                });
+            continue;
+        }
+        if name == "keep" || name == "step" {
+            continue;
+        }
+        for (from, to) in machine.transitions(body) {
+            let transition = (from, to, name.clone());
+            if !model.transitions.contains(&transition) {
+                model.transitions.push(transition);
+            }
+        }
+    }
+    model.states = machine.states;
+    model
+}
+
+struct Machine {
+    var: String,
+    states: Vec<String>,
+    /// The module's `val`s and definitions, by name.
+    vals: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Target {
+    State(String),
+    /// `var' = var`, or `keep`.
+    Same,
+}
+
+/// One way through an action: the states it can start in (any, if not
+/// guarded), and the states it can leave the machine in.
+#[derive(Debug, Clone)]
+struct Branch {
+    from: Option<BTreeSet<String>>,
+    to: Option<Vec<Target>>,
+}
+
+impl Machine {
+    fn transitions(&self, body: &str) -> Vec<(String, String)> {
+        let mut transitions = Vec::new();
+        for branch in self.branches(body) {
+            let Some(targets) = branch.to else { continue };
+            // Unguarded and unchanged: the event passes through, not a transition.
+            if branch.from.is_none() && targets == [Target::Same] {
+                continue;
+            }
+            let from = branch
+                .from
+                .unwrap_or_else(|| self.states.iter().cloned().collect());
+            for target in &targets {
+                for state in self.states.iter().filter(|state| from.contains(*state)) {
+                    let target = match target {
+                        Target::State(target) => target.clone(),
+                        Target::Same => state.clone(),
+                    };
+                    transitions.push((state.clone(), target));
+                }
+            }
+        }
+        transitions
+    }
+
+    /// The ways through an `any { ... }`, an `all { ... }`, or one condition.
+    fn branches(&self, expression: &str) -> Vec<Branch> {
+        let expression = without_local_definitions(expression);
+        if let Some(items) = block(expression, "any") {
+            return items.iter().flat_map(|item| self.branches(item)).collect();
+        }
+        let items = block(expression, "all").unwrap_or_else(|| vec![expression]);
+        let mut level = Branch {
+            from: None,
+            to: None,
+        };
+        let mut nested = Vec::new();
+        for item in items {
+            if block(without_local_definitions(item), "any").is_some()
+                || block(without_local_definitions(item), "all").is_some()
+            {
+                nested.extend(self.branches(item));
+            } else if let Some(to) = self.assignment(item) {
+                level.to = Some(to);
+            } else if item == "keep" {
+                level.to = Some(vec![Target::Same]);
+            } else if let Some(from) = self.guard(item, 0) {
+                level.from = Some(match level.from {
+                    Some(before) => before.intersection(&from).cloned().collect(),
+                    None => from,
+                });
+            }
+        }
+        if nested.is_empty() {
+            return vec![level];
+        }
+        nested
+            .into_iter()
+            .map(|branch| Branch {
+                from: match (&level.from, branch.from) {
+                    (Some(outer), Some(inner)) => {
+                        Some(outer.intersection(&inner).cloned().collect())
+                    }
+                    (outer, inner) => inner.or_else(|| outer.clone()),
+                },
+                to: branch.to.or_else(|| level.to.clone()),
+            })
+            .collect()
+    }
+
+    /// The states `var' = value` can lead to.
+    fn assignment(&self, item: &str) -> Option<Vec<Target>> {
+        let value = item
+            .strip_prefix(&format!("{}'", self.var))?
+            .trim_start()
+            .strip_prefix('=')?;
+        self.targets(value, 0)
+    }
+
+    /// The states `value` can be: a state, the current one (`var`), either
+    /// side of an `if`, or what a definition it calls can return.
+    fn targets(&self, value: &str, depth: usize) -> Option<Vec<Target>> {
+        let value = value.trim();
+        if value == self.var {
+            return Some(vec![Target::Same]);
+        }
+        if self.states.iter().any(|state| state == value) {
+            return Some(vec![Target::State(value.to_owned())]);
+        }
+        if depth > 4 {
+            return None;
+        }
+        if let Some(rest) = value.strip_prefix("if") {
+            let rest = rest.trim_start();
+            let condition_end = rest.starts_with('(').then(|| closing(rest, 0)).flatten()?;
+            let (then, otherwise) = split_else(&rest[condition_end + 1..])?;
+            let mut targets = self.targets(then, depth + 1)?;
+            for target in self.targets(otherwise, depth + 1)? {
+                if !targets.contains(&target) {
+                    targets.push(target);
+                }
+            }
+            return Some(targets);
+        }
+        let body = self.vals.get(identifier(value))?;
+        self.targets(body, depth + 1)
+    }
+
+    /// The states a condition allows, from its `var == State` and
+    /// `var != State` comparisons, including those of the `val`s it names.
+    fn guard(&self, condition: &str, depth: usize) -> Option<BTreeSet<String>> {
+        let mut allowed: Option<BTreeSet<String>> = None;
+        let mut add = |states: BTreeSet<String>| {
+            allowed.get_or_insert_with(BTreeSet::new).extend(states);
+        };
+        let words = words(condition);
+        for (index, word) in words.iter().enumerate() {
+            if *word == self.var {
+                let (Some(operator), Some(state)) = (words.get(index + 1), words.get(index + 2))
+                else {
+                    continue;
+                };
+                if !self.states.iter().any(|known| known == state) {
+                    continue;
+                }
+                match *operator {
+                    "==" => add(BTreeSet::from([(*state).to_owned()])),
+                    "!=" => add(self
+                        .states
+                        .iter()
+                        .filter(|known| known != state)
+                        .cloned()
+                        .collect()),
+                    _ => {}
+                }
+            } else if depth < 4
+                && let Some(definition) = self.vals.get(*word)
+                && let Some(states) = self.guard(definition, depth + 1)
+            {
+                add(states);
+            }
+        }
+        allowed
+    }
+}
+
+/// `source` without `//` comments.
+fn without_comments(source: &str) -> String {
+    source
+        .lines()
+        .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The module's declarations, each from its keyword to the next one at the
+/// same indentation.
+fn declarations(text: &str) -> Vec<String> {
+    let Some(open) = text.find('{') else {
+        return Vec::new();
+    };
+    let close = closing(text, open).unwrap_or(text.len());
+    let body = &text[open + 1..close];
+    let indent = body
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .map_or(0, |line| line.len() - line.trim_start().len());
+    let mut declarations: Vec<String> = Vec::new();
+    for line in body.lines() {
+        let starts = line.len() - line.trim_start().len() == indent
+            && KEYWORDS
+                .iter()
+                .any(|keyword| line.trim_start().starts_with(&format!("{keyword} ")));
+        if starts {
+            declarations.push(line.trim().to_owned());
+        } else if let Some(last) = declarations.last_mut() {
+            last.push('\n');
+            last.push_str(line);
+        }
+    }
+    declarations
+}
+
+/// `then else otherwise`, split at its top-level `else`.
+fn split_else(text: &str) -> Option<(&str, &str)> {
+    let mut depth = 0;
+    for (index, character) in text.char_indices() {
+        match character {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            _ if depth == 0
+                && text[index..].starts_with("else")
+                && text[..index].ends_with(char::is_whitespace) =>
+            {
+                return Some((&text[..index], &text[index + 4..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// An action's body: what follows its name, parameters and type, after `=`.
+fn split_definition(rest: &str) -> Option<(&str, &str)> {
+    let mut depth = 0;
+    for (index, character) in rest.char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            '=' if depth == 0 => return Some((&rest[..index], rest[index + 1..].trim())),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn identifier(text: &str) -> &str {
+    let end = text
+        .find(|character: char| !(character.is_alphanumeric() || character == '_'))
+        .unwrap_or(text.len());
+    &text[..end]
+}
+
+/// `A | B(int) | C` as `[A, B, C]`.
+fn variant_names(variants: &str) -> Vec<String> {
+    variants
+        .split('|')
+        .map(|variant| identifier(variant.trim()).to_owned())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// `name as alias from "./path"`, or `name.* from "./path"`, as `(alias, path)`.
+fn import(rest: &str) -> Option<(String, String)> {
+    let (names, path) = rest.split_once(" from ")?;
+    let path = path.trim().trim_matches('"').to_owned();
+    let alias = match names.split_once(" as ") {
+        Some((_, alias)) => alias.trim().to_owned(),
+        None => identifier(names.trim()).to_owned(),
+    };
+    Some((alias, path))
+}
+
+/// Every `name::member` in `text`.
+fn qualified_names(text: &str) -> BTreeSet<(String, String)> {
+    let mut names = BTreeSet::new();
+    let mut rest = text;
+    while let Some(index) = rest.find("::") {
+        let before = &rest[..index];
+        let start = before
+            .rfind(|character: char| !(character.is_alphanumeric() || character == '_'))
+            .map_or(0, |found| found + 1);
+        let member = identifier(&rest[index + 2..]);
+        if start < index && !member.is_empty() {
+            names.insert((before[start..].to_owned(), member.to_owned()));
+        }
+        rest = &rest[index + 2..];
+    }
+    names
+}
+
+/// `expression` without the `nondet` and `val` lines and the braces that may
+/// wrap them, which only name values for what follows.
+fn without_local_definitions(expression: &str) -> &str {
+    let mut expression = expression.trim();
+    if expression.starts_with('{') && closing(expression, 0) == Some(expression.len() - 1) {
+        expression = expression[1..expression.len() - 1].trim();
+    }
+    while expression.starts_with("nondet ") || expression.starts_with("val ") {
+        expression = expression
+            .split_once('\n')
+            .map_or("", |(_, rest)| rest)
+            .trim();
+    }
+    expression
+}
+
+/// The items of `keyword { a, b, ... }` when that is all `expression` is.
+fn block<'a>(expression: &'a str, keyword: &str) -> Option<Vec<&'a str>> {
+    let rest = expression.strip_prefix(keyword)?.trim_start();
+    let open = expression.len() - rest.len();
+    if !rest.starts_with('{') || closing(expression, open)? != expression.len() - 1 {
+        return None;
+    }
+    Some(split_items(&expression[open + 1..expression.len() - 1]))
+}
+
+/// Where the bracket opened at `open` closes.
+fn closing(text: &str, open: usize) -> Option<usize> {
+    let mut depth = 0;
+    for (index, character) in text.char_indices().skip_while(|(index, _)| *index < open) {
+        match character {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `text` split at its top-level commas, with empty items dropped.
+fn split_items(text: &str) -> Vec<&str> {
+    let mut items = Vec::new();
+    let (mut depth, mut start) = (0, 0);
+    for (index, character) in text.char_indices() {
+        match character {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                items.push(text[start..index].trim());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(text[start..].trim());
+    items.retain(|item| !item.is_empty());
+    items
+}
+
+/// Identifiers and the operators `==` and `!=`, in order, leaving out primed
+/// names (`x'`) and other modules' (`a::b`), which are never this machine's.
+fn words(text: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut rest = text;
+    while let Some(character) = rest.chars().next() {
+        if rest.starts_with("==") || rest.starts_with("!=") {
+            words.push(&rest[..2]);
+            rest = &rest[2..];
+            continue;
+        }
+        let word = identifier(rest);
+        if word.is_empty() {
+            rest = &rest[character.len_utf8()..];
+            continue;
+        }
+        let mut end = word.len();
+        let mut qualified = false;
+        while rest[end..].starts_with("::") {
+            qualified = true;
+            end += 2 + identifier(&rest[end + 2..]).len();
+        }
+        if !qualified && !rest[end..].starts_with('\'') {
+            words.push(word);
+        }
+        rest = &rest[end..];
+    }
+    words
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MODEL: &str = r#"
+// A door.
+module door {
+  import lock as lock from "./lock"
+  type DoorState = Opened | Closed | Locked(int)
+
+  var doorState: DoorState
+  var count: int
+
+  val shut = doorState == Closed or doorState == Locked
+
+  action init = all { doorState' = Closed, count' = 0, lock::init }
+  action keep = all { doorState' = doorState, count' = count }
+
+  action open = all { doorState == Closed, doorState' = Opened, count' = count }
+  action close = all {
+    doorState == Opened,
+    doorState' = Closed,
+    count' = count + 1,
+    lock::keep,
+  }
+  // Locked from closed, or stays put when already locked
+  action lockIt = any {
+    all { doorState == Closed, doorState' = Locked, lock::engage },
+    all { doorState == Locked, keep },
+  }
+  action knock = {
+    nondet loud = oneOf(Set(true, false))
+    all { shut, any { all { loud, doorState' = Opened }, all { doorState' = doorState } } }
+  }
+  action tick = all { doorState' = doorState, count' = count + 1 }
+  pure def after(n: int): DoorState = if (n > 3) Locked else Closed
+  action slam(n: int): bool = all { doorState == Opened, doorState' = after(n) }
+  action jiggle = all { doorState != Opened, doorState' = if (count > 0) Opened else doorState }
+  action step = any { open, close, lockIt, knock, tick }
+}
+"#;
+
+    #[test]
+    fn reads_states_transitions_and_calls() {
+        let model = read(MODEL);
+        assert_eq!(model.states, ["Opened", "Closed", "Locked"]);
+        assert_eq!(model.initial.as_deref(), Some("Closed"));
+        let transitions = model
+            .transitions
+            .iter()
+            .map(|(from, to, event)| format!("{from} -{event}-> {to}"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            transitions,
+            [
+                "Closed -open-> Opened",
+                "Opened -close-> Closed",
+                "Closed -lockIt-> Locked",
+                "Locked -lockIt-> Locked",
+                "Closed -knock-> Opened",
+                "Locked -knock-> Opened",
+                "Closed -knock-> Closed",
+                "Locked -knock-> Locked",
+                "Opened -slam-> Locked",
+                "Opened -slam-> Closed",
+                "Closed -jiggle-> Opened",
+                "Locked -jiggle-> Opened",
+                "Closed -jiggle-> Closed",
+                "Locked -jiggle-> Locked",
+            ]
+        );
+        assert_eq!(model.imports, [("lock".to_owned(), "./lock".to_owned())]);
+        assert!(
+            model
+                .calls
+                .contains(&("lock".to_owned(), "engage".to_owned()))
+        );
+        assert!(model.actions.contains("lockIt"));
+    }
+
+    #[test]
+    fn reads_nothing_from_a_model_without_a_state_type() {
+        let model = read("module plain {\n  var x: int\n  action init = x' = 0\n}\n");
+        assert!(model.states.is_empty() && model.transitions.is_empty());
+    }
+}

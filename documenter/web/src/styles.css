@@ -241,6 +241,7 @@ button.toggle.active { color: var(--on-accent); background: var(--toggle-active)
 .picker-list code, .picker-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "IBM Plex Mono", monospace; font-size: 0.8rem; }
 .picker-list code { color: var(--link); }
 .picker-list span { color: var(--text-soft); }
+.map-crumb { font-family: "IBM Plex Mono", monospace; font-weight: 600; color: var(--text-soft); white-space: nowrap; }
 .helix-completions { position: absolute; bottom: 100%; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 0.2rem 1.2rem; max-height: 9rem; overflow-y: auto; margin: 0; padding: 0.4rem 0.8rem; list-style: none; background: var(--chrome); border-top: 1px solid var(--border); }
 .helix-completions .chosen { color: var(--on-accent); background: var(--link); border-radius: 3px; }
 .helix-pending { min-width: 3rem; text-align: right; color: var(--text); }

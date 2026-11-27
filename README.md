@@ -274,6 +274,20 @@ Each participant names modules (warned about if they do not exist) or, marked
 `(boundary)`, something outside the workspace. The Behaviour view links a
 protocol to every module that takes part in it.
 
+A Quint state machine that follows the statechart conventions also gets a state
+diagram. Its states are a type named `<Machine>State`, held in one variable of
+that type (named `<machine>State`, since Quint shares variable names across
+imports); each action is an event that guards on `<machine>State == From`,
+directly or through the module's `val`s, and sets `<machine>State' = To`,
+leaves it unchanged (`<machine>State' = <machine>State`, or `keep`), or picks
+a state with an `if` or a definition. A machine contains the machines it
+imports and calls actions of, not those it only reads. In the Behaviour view a
+machine is drawn inside the machine containing it; double-clicking it, or
+**Open state diagram** in its sidebar, drills into its states and transitions,
+each arrow labelled with the events that take it, and its sidebar links the
+machines it is inside and contains. Only these patterns are read: an event
+written otherwise is left out of the diagram, never guessed.
+
 A state model is a state machine whose invariants `npm run models` checks on
 random runs; it names an invariant `invariant`. Tests also replay random runs of
 a model against the code it describes (`quint run --mbt` writes them as JSON

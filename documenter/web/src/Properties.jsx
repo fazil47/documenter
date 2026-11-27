@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { api, routes, WORKSPACE } from "./api.js";
+import { machineContainers, machineName, machineSpecs } from "./graph.js";
 import Markdown from "./Markdown.jsx";
 import { suggestedFilename } from "./names.js";
 
@@ -296,9 +297,60 @@ function ModuleProperties({ module, workspace, notes }) {
 
 const KINDS = { machine: "State machine", protocol: "Protocol", computation: "Computation (Lean oracle)" };
 
+// A machine's states, the machine it is inside, and the machines it contains,
+// each opening its state diagram.
+function MachineStructure({ path, workspace, onOpenMachine }) {
+  const specs = machineSpecs(workspace);
+  const machine = specs.get(path)?.spec.machine;
+  if (!machine) return null;
+  const container = machineContainers(workspace).get(path);
+  const open = (target) => (
+    <a href={routes.graph({ view: `machine:${target}` })} onClick={(event) => { event.preventDefault(); onOpenMachine(target); }}>
+      {machineName(target)}
+    </a>
+  );
+  return (
+    <>
+      <Section title="States">
+        <ul className="plain-list">
+          {machine.states.map((state) => <li key={state}>{state}{state === machine.initial && " (initial)"}</li>)}
+        </ul>
+      </Section>
+      {container && <Section title="Inside"><p>{open(container)}</p></Section>}
+      {machine.children.length > 0 && (
+        <Section title="Contains">
+          <ul className="plain-list">{machine.children.map((child) => <li key={child}>{open(child)}</li>)}</ul>
+        </Section>
+      )}
+    </>
+  );
+}
+
+// A machine's state diagram is open: what it is, and how it fits with the others.
+function MachineProperties({ path, workspace, onSelect, onOpenMachine }) {
+  const { spec, module } = machineSpecs(workspace).get(path) ?? {};
+  if (!spec) return null;
+  return (
+    <>
+      <header className="properties-heading">
+        <div className="eyebrow">State machine</div>
+        <h2>{machineName(path)}</h2>
+      </header>
+      {spec.summary && <Section title="Summary"><p>{spec.summary}</p></Section>}
+      <MachineStructure path={path} workspace={workspace} onOpenMachine={onOpenMachine} />
+      <Section title="Beside">
+        <p><ModuleLink id={module.id} onSelect={onSelect} /></p>
+      </Section>
+      <Section title="Specification">
+        <ul className="spec-list"><li><Spec spec={spec} model onSelect={onSelect} /></li></ul>
+      </Section>
+    </>
+  );
+}
+
 // A machine, protocol or computation of the behaviour map, with its spec and the
 // module it is beside; or something outside the workspace, with the protocols it is in.
-function BehaviourProperties({ element, workspace, elements, onSelect, onSelectElement }) {
+function BehaviourProperties({ element, workspace, elements, onSelect, onSelectElement, onOpenMachine }) {
   if (element.kind === "boundary") {
     const protocols = elements.filter((other) => other.data.target === element.id).map((other) => other.data.source);
     return (
@@ -333,6 +385,12 @@ function BehaviourProperties({ element, workspace, elements, onSelect, onSelectE
       <Section title="Beside">
         <p><ModuleLink id={element.module} onSelect={onSelect} /></p>
       </Section>
+      {element.kind === "machine" && spec?.machine && (
+        <>
+          <button className="primary" type="button" onClick={() => onOpenMachine(element.path)}>Open state diagram</button>
+          <MachineStructure path={element.path} workspace={workspace} onOpenMachine={onOpenMachine} />
+        </>
+      )}
       {spec && (
         <Section title="Specification">
           <ul className="spec-list"><li><Spec spec={spec} model={element.kind !== "computation"} onSelect={onSelect} open /></li></ul>
@@ -347,21 +405,25 @@ function BehaviourProperties({ element, workspace, elements, onSelect, onSelectE
 // (`group`, by name), or an element of the behaviour map (`element`).
 // `onSelect(id)` shows a module, `onSelectElement(id)` an element of the
 // behaviour map.
-export default function Properties({ whole, folder, moduleId, group, element, workspace, notes, elements, onSelect, onSelectElement, onClose }) {
+export default function Properties({ machine, onOpenMachine, whole, folder, moduleId, group, element, workspace, notes, elements, onSelect, onSelectElement, onClose }) {
   // A participant of the behaviour map is a module, shown as one.
   const id = element ? (element.kind === "participant" ? element.id : null) : moduleId;
   const module = workspace.modules.find((candidate) => candidate.id === id);
-  if (!whole && !module && !group && !element) return null;
+  // In a state diagram, its machine, whichever state is focused.
+  const diagram = machine && !whole;
+  if (!diagram && !whole && !module && !group && !element) return null;
   return (
     <aside className="properties" aria-label="Properties">
       <button className="properties-close" type="button" aria-label="Close" onClick={onClose}>×</button>
-      {whole
+      {diagram
+        ? <MachineProperties path={machine} workspace={workspace} onSelect={onSelect} onOpenMachine={onOpenMachine} />
+        : whole
         ? <WorkspaceProperties folder={folder} notes={notes} />
         : group
         ? <GroupProperties key={group} name={group} workspace={workspace} notes={notes} />
         : module
           ? <ModuleProperties key={module.id} module={module} workspace={workspace} notes={notes} />
-          : <BehaviourProperties element={element} workspace={workspace} elements={elements} onSelect={onSelect} onSelectElement={onSelectElement} />}
+          : <BehaviourProperties element={element} workspace={workspace} elements={elements} onSelect={onSelect} onSelectElement={onSelectElement} onOpenMachine={onOpenMachine} />}
     </aside>
   );
 }

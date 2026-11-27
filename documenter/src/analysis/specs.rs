@@ -17,7 +17,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::model::{Language, Module, Participant, Spec, summary};
+mod machine;
+
+use super::model::{Language, Machine, Module, Participant, Spec, Transition, summary};
 use super::{javascript, rust};
 
 /// Fills in the state models and oracles of `modules`, whose files are under
@@ -40,6 +42,7 @@ pub(super) fn attach(root: &Path, modules: &mut [Module]) -> Vec<String> {
         module.oracles = specs(root, &directory.join("oracle"), "lean");
     }
     link_imports(modules);
+    link_quint(root, modules);
     let ids: BTreeSet<&str> = modules.iter().map(|module| module.id.as_str()).collect();
     let mut warnings = Vec::new();
     for spec in modules.iter().flat_map(|module| &module.state_models) {
@@ -94,6 +97,7 @@ fn specs(root: &Path, folder: &Path, extension: &str) -> Vec<Spec> {
                 participants,
                 messages,
                 source,
+                machine: None,
             })
         })
         .collect()
@@ -191,6 +195,79 @@ fn participant(line: &str) -> Participant {
             .map(str::to_owned)
             .collect(),
         boundary: None,
+    }
+}
+
+/// Sets each Quint model's imports to the paths of the workspace's models it
+/// imports, and reads the state machine of each that is not a protocol (see
+/// `machine`), with the machines it contains: those it imports and calls
+/// actions of.
+fn link_quint(root: &Path, modules: &mut [Module]) {
+    let read = modules
+        .iter()
+        .flat_map(|module| &module.state_models)
+        .filter(|spec| spec.path.ends_with(".qnt"))
+        .map(|spec| {
+            let model = machine::read(&spec.source);
+            let folder = root.join(&spec.path);
+            let folder = folder.parent().unwrap_or(root);
+            // Each import by its name in the model, and the path it resolves to.
+            let imports = model
+                .imports
+                .iter()
+                .filter_map(|(alias, from)| {
+                    let path = folder.join(format!("{from}.qnt")).canonicalize().ok()?;
+                    Some((alias.clone(), super::relative_path(root, &path)))
+                })
+                .collect::<Vec<_>>();
+            (spec.path.clone(), (model, imports))
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for spec in modules
+        .iter_mut()
+        .flat_map(|module| &mut module.state_models)
+    {
+        let Some((model, imports)) = read.get(&spec.path) else {
+            continue;
+        };
+        let mut paths = imports
+            .iter()
+            .map(|(_, path)| path.clone())
+            .filter(|path| read.contains_key(path))
+            .collect::<Vec<_>>();
+        paths.sort();
+        paths.dedup();
+        spec.imports = paths;
+        if !spec.participants.is_empty() || model.states.is_empty() {
+            continue;
+        }
+        let children = imports
+            .iter()
+            .filter(|(alias, path)| {
+                read.get(path).is_some_and(|(child, _)| {
+                    !child.states.is_empty()
+                        && model
+                            .calls
+                            .iter()
+                            .any(|(name, member)| name == alias && child.actions.contains(member))
+                })
+            })
+            .map(|(_, path)| path.clone())
+            .collect();
+        spec.machine = Some(Machine {
+            states: model.states.clone(),
+            initial: model.initial.clone(),
+            transitions: model
+                .transitions
+                .iter()
+                .map(|(from, to, event)| Transition {
+                    from: from.clone(),
+                    to: to.clone(),
+                    event: event.clone(),
+                })
+                .collect(),
+            children,
+        });
     }
 }
 

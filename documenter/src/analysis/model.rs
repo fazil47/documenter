@@ -127,6 +127,28 @@ pub(crate) struct Spec {
     pub(super) participants: Vec<Participant>,
     /// The messages a protocol's participants exchange, as written.
     pub(super) messages: Vec<String>,
+    /// A state machine's states and transitions, for a Quint model that
+    /// follows the statechart conventions (see `specs::machine`).
+    pub(super) machine: Option<Machine>,
+}
+
+/// A state machine as its diagram shows it.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Machine {
+    pub(super) states: Vec<String>,
+    pub(super) initial: Option<String>,
+    pub(super) transitions: Vec<Transition>,
+    /// The paths of the machines it contains: those it imports and calls
+    /// actions of, rather than only reads.
+    pub(super) children: Vec<String>,
+}
+
+/// `event` takes a machine from state `from` to state `to`.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Transition {
+    pub(super) from: String,
+    pub(super) to: String,
+    pub(super) event: String,
 }
 
 /// One side of a protocol: modules of the workspace, or something outside it

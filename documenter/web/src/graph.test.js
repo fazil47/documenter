@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { behaviourElements, graphElements } from "./graph.js";
+import { behaviourElements, graphElements, machineElements } from "./graph.js";
 
 describe("graphElements", () => {
   it("contracts folded modules into their nearest visible parents", () => {
@@ -227,5 +227,45 @@ describe("behaviourElements", () => {
     expect(byId["oracle:src/lonely/oracle/Lonely.lean"]).toMatchObject({ parent: "__unlinked__" });
     expect(byId.__unlinked__).toMatchObject({ box: true });
     expect(byId["app::server"].parent).toBeUndefined();
+  });
+});
+
+describe("state machines", () => {
+  const machine = (states, initial, transitions, children = []) => ({ states, initial, transitions, children });
+  const spec = (path, machineSpec) => ({ path, summary: "", participants: [], messages: [], imports: [], machine: machineSpec });
+  const workspace = {
+    modules: [
+      {
+        id: "app", crate_name: "app", name: "app", language: "rust", path: "app.rs", oracles: [],
+        state_models: [
+          spec("app/quint/event_loop.qnt", machine(["Suspended", "Running"], "Suspended", [
+            { from: "Suspended", to: "Running", event: "resumed" },
+            { from: "Running", to: "Running", event: "resized" },
+            { from: "Running", to: "Running", event: "redrawRequested" },
+          ], ["app/quint/window.qnt"])),
+          spec("app/quint/window.qnt", machine(["NotCreated", "Normal"], "NotCreated", [])),
+        ],
+      },
+    ],
+    edges: [],
+  };
+
+  it("draws a contained machine inside its container", () => {
+    const elements = behaviourElements(workspace);
+    const window = elements.find((element) => element.data.id === "machine:app/quint/window.qnt");
+    expect(window.data.parent).toBe("machine:app/quint/event_loop.qnt");
+    expect(elements.find((element) => element.data.id === "machine:app/quint/event_loop.qnt").data.parent).toBeUndefined();
+  });
+
+  it("draws a machine's states, its initial state, and one arrow per pair of states", () => {
+    const elements = machineElements(workspace, "app/quint/event_loop.qnt");
+    expect(elements.filter((element) => element.data.kind === "state").map((element) => [element.data.label, Boolean(element.data.initial)]))
+      .toEqual([["Suspended", true], ["Running", false]]);
+    const arrows = elements.filter((element) => element.data.transition).map((element) => [element.data.source, element.data.target, element.data.label]);
+    expect(arrows).toEqual([
+      ["state:Suspended", "state:Running", "resumed"],
+      ["state:Running", "state:Running", "resized\nredrawRequested"],
+    ]);
+    expect(elements.some((element) => element.data.source === "__start__" && element.data.target === "state:Suspended")).toBe(true);
   });
 });
