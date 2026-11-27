@@ -98,7 +98,16 @@ export function graphElements(workspace, changes) {
     const [source, target] = pair.split("\0");
     return { data: { id: `edge-${index}`, source, target, ...(wasRemoved && { change: "removed" }) } };
   });
-  return [...parents, ...modules, ...ghosts, ...edges];
+  // A Rust crate root that only declares its modules, with nothing depending on
+  // it and it on nothing, says nothing the box does not: it is left out, unless
+  // it is all its crate shows or it changed since the last commit.
+  const linked = new Set(edges.flatMap((edge) => [edge.data.source, edge.data.target]));
+  const shown = modules.filter((node) => {
+    const module = visibleModules.find((candidate) => candidate.id === node.data.id);
+    const bare = module.language === "rust" && module.id === module.crate_name && !linked.has(module.id) && !node.data.change;
+    return !bare || !modules.some((other) => other !== node && other.data.parent === node.data.parent);
+  });
+  return [...parents, ...shown, ...ghosts, ...edges];
 }
 
 const stem = (path) => path.split("/").pop().replace(/\.[^.]+$/u, "");

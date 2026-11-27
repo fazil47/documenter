@@ -105,6 +105,19 @@ describe("graphElements", () => {
   });
 });
 
+describe("graphElements and crate roots", () => {
+  const rust = (id) => ({ ...module(id, false), language: "rust" });
+
+  it("leaves out a crate root that nothing links, unless it is all its crate shows or it changed", () => {
+    const workspace = { modules: [rust("maths"), rust("maths::vector"), rust("maths::matrix"), rust("solo"), rust("app")], edges: [edge("app", "maths::vector"), edge("maths::matrix", "maths::vector")] };
+    const ids = (elements) => elements.filter((element) => element.data.item).map((element) => element.data.item);
+    expect(ids(graphElements(workspace))).toEqual(["maths::vector", "maths::matrix", "solo", "app"]);
+    expect(ids(graphElements(workspace, { modules: { maths: "modified" } }))).toContain("maths");
+    const used = { ...workspace, edges: [...workspace.edges, edge("app", "maths")] };
+    expect(ids(graphElements(used))).toContain("maths");
+  });
+});
+
 describe("graphElements with changes since the last commit", () => {
   it("marks added and modified modules, folds changes into their node, and draws removed ones", () => {
     const workspace = {

@@ -137,6 +137,10 @@ shows them inline: new lines on a green background, with the lines they
 replaced or removed shown in red where they were. In Helix mode `]g` and `[g`
 select the next and previous change.
 
+A Rust crate root that only declares its modules, with no lines to or from it,
+is left out of the graph, unless it is all its crate shows or it changed since
+the last commit; its crate's box still focuses the crate as a whole.
+
 JavaScript and TypeScript packages in the workspace are analysed too: each
 folder with a `package.json` (outside `node_modules`, `target`, `dist` and the
 like) is a package whose source files, under `src/` if it has one, are its
