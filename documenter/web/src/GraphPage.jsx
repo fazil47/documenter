@@ -279,6 +279,11 @@ function graphStyle() {
       style: { "border-color": color("--git-removed"), "border-width": 2, "border-style": "dashed", color: color("--git-removed"), "background-color": color("--git-removed-bg"), "text-decoration": "line-through" },
     },
     {
+      // Changes already staged in full: a little fainter, as editors show them.
+      selector: "node[change][?staged]",
+      style: { "border-opacity": 0.45, "background-opacity": 0.5 },
+    },
+    {
       selector: "edge[?uses]",
       style: { "target-arrow-shape": "triangle", "arrow-scale": 0.8 },
     },

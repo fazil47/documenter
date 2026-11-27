@@ -2,7 +2,7 @@
 //! it: the modules added or modified since, and the modules the commit has
 //! that are gone now, with the edges they had.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -25,6 +25,9 @@ pub(crate) struct Changes {
     specs: BTreeMap<String, ModuleChange>,
     /// The last commit's specs that are gone now, with the modules they were beside.
     removed_specs: Vec<RemovedSpec>,
+    /// The changed modules (by id) and specs (by path) whose changes are all
+    /// staged, so the index has them in full.
+    staged: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -76,9 +79,18 @@ impl ChangeTracker {
         if files.is_empty() {
             return Changes::default();
         }
+        let (modules, unstaged_modules) = module_changes(workspace, &files);
+        let (specs, unstaged_specs) = spec_changes(workspace, &files);
+        let staged = modules
+            .keys()
+            .filter(|id| !unstaged_modules.contains(*id))
+            .chain(specs.keys().filter(|path| !unstaged_specs.contains(*path)))
+            .cloned()
+            .collect();
         let mut changes = Changes {
-            modules: module_changes(workspace, &files),
-            specs: spec_changes(workspace, &files),
+            modules,
+            specs,
+            staged,
             ..Changes::default()
         };
         // A repository without commits has nothing to remove.
@@ -160,31 +172,44 @@ impl Changes {
     }
 }
 
-/// The specs whose files changed: added when new, otherwise modified.
+/// The specs whose files changed: added when new, otherwise modified; and
+/// those with changes not staged yet.
 fn spec_changes(
     workspace: &Workspace,
-    files: &[(PathBuf, FileChange)],
-) -> BTreeMap<String, ModuleChange> {
+    files: &[StatusEntry],
+) -> (BTreeMap<String, ModuleChange>, HashSet<String>) {
     let paths = workspace
         .modules
         .iter()
         .flat_map(|module| module.state_models.iter().chain(&module.oracles))
         .map(|spec| spec.path.as_str())
         .collect::<HashSet<_>>();
-    files
-        .iter()
-        .filter_map(|(path, change)| {
-            let relative = super::relative_path(workspace.root(), path);
-            paths.contains(relative.as_str()).then(|| {
-                let change = if *change == FileChange::Added {
-                    ModuleChange::Added
-                } else {
-                    ModuleChange::Modified
-                };
-                (relative, change)
-            })
-        })
-        .collect()
+    let mut changes = BTreeMap::new();
+    let mut unstaged = HashSet::new();
+    for entry in files {
+        let relative = super::relative_path(workspace.root(), &entry.path);
+        if !paths.contains(relative.as_str()) {
+            continue;
+        }
+        if !entry.staged {
+            unstaged.insert(relative.clone());
+        }
+        let change = if entry.change == FileChange::Added {
+            ModuleChange::Added
+        } else {
+            ModuleChange::Modified
+        };
+        changes.insert(relative, change);
+    }
+    (changes, unstaged)
+}
+
+/// One `git status` entry: the file, how it changed, and whether all of the
+/// change is staged.
+struct StatusEntry {
+    path: PathBuf,
+    change: FileChange,
+    staged: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,8 +220,9 @@ enum FileChange {
 }
 
 /// `git status --porcelain=v1 -z` entries as absolute paths: `XY path`, with
-/// paths relative to the repository's top.
-fn parse_status(status: &[u8], repository: &Path) -> Vec<(PathBuf, FileChange)> {
+/// paths relative to the repository's top, `X` the staged change and `Y` the
+/// unstaged one.
+fn parse_status(status: &[u8], repository: &Path) -> Vec<StatusEntry> {
     status
         .split(|byte| *byte == 0)
         .filter_map(|entry| {
@@ -208,23 +234,32 @@ fn parse_status(status: &[u8], repository: &Path) -> Vec<(PathBuf, FileChange)> 
                 _ if codes.contains('D') => FileChange::Deleted,
                 _ => FileChange::Modified,
             };
-            Some((repository.join(path), change))
+            Some(StatusEntry {
+                path: repository.join(path),
+                change,
+                staged: codes != "??" && codes.ends_with(' '),
+            })
         })
         .collect()
 }
 
-/// The modules whose files changed. A module counts as added only when its
-/// own file is new; a deleted file's module, if it still exists, is modified.
+/// The modules whose files changed, and those with changes not staged yet. A
+/// module counts as added only when its own file is new; a deleted file's
+/// module, if it still exists, is modified.
 fn module_changes(
     workspace: &Workspace,
-    files: &[(PathBuf, FileChange)],
-) -> BTreeMap<String, ModuleChange> {
+    files: &[StatusEntry],
+) -> (BTreeMap<String, ModuleChange>, HashSet<String>) {
     let mut changes = BTreeMap::new();
-    for (path, change) in files {
-        let Some((id, test_file)) = module_of(workspace, path) else {
+    let mut unstaged = HashSet::new();
+    for entry in files {
+        let Some((id, test_file)) = module_of(workspace, &entry.path) else {
             continue;
         };
-        let change = if *change == FileChange::Added && test_file.is_none() {
+        if !entry.staged {
+            unstaged.insert(id.clone());
+        }
+        let change = if entry.change == FileChange::Added && test_file.is_none() {
             ModuleChange::Added
         } else {
             ModuleChange::Modified
@@ -238,7 +273,7 @@ fn module_changes(
             })
             .or_insert(change);
     }
-    changes
+    (changes, unstaged)
 }
 
 /// The module `path` belongs to: as its source or test file (see
@@ -402,8 +437,17 @@ mod tests {
         write(root, "src/quint/kept.qnt", "module kept { val x = 1 }\n");
         write(root, "src/quint/fresh.qnt", "module fresh {}\n");
         fs::remove_file(root.join("src/quint/gone.qnt")).unwrap();
+        run(root, &["add", "src/engine.rs"]);
         let workspace = Workspace::load(root).unwrap();
         let changes = tracker.changes(&workspace);
+        assert_eq!(
+            changes
+                .staged
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["sample::engine"]
+        );
 
         assert_eq!(
             changes.modules.into_iter().collect::<Vec<_>>(),

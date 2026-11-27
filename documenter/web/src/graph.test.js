@@ -112,6 +112,7 @@ describe("graphElements with changes since the last commit", () => {
       edges: [edge("app", "app::engine")],
     };
     const changes = {
+      staged: ["app::fresh"],
       modules: { "app::fresh": "added", "app::engine::inner": "modified" },
       removed: [module("app::old", false), module("app::engine::gone", true)],
       removed_edges: [edge("app::old", "app::engine"), edge("app::old", "app::elsewhere")],
@@ -121,6 +122,8 @@ describe("graphElements with changes since the last commit", () => {
     expect(change("app::fresh")).toBe("added");
     expect(change("app::engine")).toBe("modified");
     expect(change("app")).toBeUndefined();
+    const staged = (id) => Boolean(elements.find((element) => element.data.id === id)?.data.staged);
+    expect([staged("app::fresh"), staged("app::engine")]).toEqual([true, false]);
     expect(change("app::old")).toBe("removed");
     expect(elements.find((element) => element.data.id === "app::old").data.item).toBeUndefined();
     expect(elements.some((element) => element.data.id === "app::engine::gone")).toBe(false);

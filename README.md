@@ -123,6 +123,8 @@ In a git repository, the graph shows what changed since the last commit, as
 modules whose file, test files or specs changed are amber, and modules the last
 commit has that are gone are drawn as red ghosts, crossed out, with their old
 edges dashed. A folded module's change shows on the module it is folded into.
+A module whose changes are all staged is drawn a little fainter, as editors
+draw staged changes.
 The Behaviour view colours its state machines, protocols and computations the
 same way, by their spec files, with the last commit's specs that are gone as
 red ghosts. Committing, checking out or staging updates the colours.

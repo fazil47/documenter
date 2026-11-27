@@ -24,14 +24,17 @@ export function shownModule(workspace, id) {
 // Each module's change since the last commit, as its node shows it: `added`,
 // `modified`, or for the last commit's modules that are gone, `removed`. A
 // folded module's change shows on the node it is folded into, as modified.
+// Also the nodes whose changes are all staged.
 function nodeChanges(changes, folded) {
   const shown = new Map();
+  const staged = new Map();
   for (const [id, change] of Object.entries(changes?.modules ?? {})) {
     const node = visibleNode(id, folded);
     if (node === id) shown.set(id, change);
     else if (!shown.has(node)) shown.set(node, "modified");
+    staged.set(node, (staged.get(node) ?? true) && (changes.staged ?? []).includes(id));
   }
-  return shown;
+  return [shown, new Set([...staged].filter(([, all]) => all).map(([node]) => node))];
 }
 
 // The module graph, coloured by `changes` (see the server's `Changes`) when given.
@@ -42,12 +45,15 @@ export function graphElements(workspace, changes) {
   const visibleModules = workspace.modules.filter(
     (module) => !folded.has(module.id),
   );
-  const changed = nodeChanges(changes, folded);
+  const [changed, staged] = nodeChanges(changes, folded);
   // Removed modules that were folded into a module still here show as a change to it.
   const removed = [];
   for (const module of changes?.removed ?? []) {
     if (!module.folded) removed.push(module);
-    else if (!changed.has(parentModule(module.id))) changed.set(parentModule(module.id), "modified");
+    else {
+      if (!changed.has(parentModule(module.id))) changed.set(parentModule(module.id), "modified");
+      staged.delete(parentModule(module.id));
+    }
   }
   // Each Rust crate or JavaScript package is a box, labelled with its language.
   const languages = new Map([...workspace.modules, ...removed].map((module) => [module.crate_name, module.language]));
@@ -64,6 +70,7 @@ export function graphElements(workspace, changes) {
       parent: boxId(module.crate_name),
       fileBacked: Boolean(module.path),
       ...(changed.has(module.id) && { change: changed.get(module.id) }),
+      ...(staged.has(module.id) && { staged: true }),
     },
   }));
   // Not `item`s: a removed module has nothing to show in the sidebar.
@@ -209,6 +216,7 @@ export function behaviourElements(workspace, changes) {
   for (const node of nodes) {
     const change = node.data.path && changes?.specs?.[node.data.path];
     if (change) node.data.change = change;
+    if (change && (changes.staged ?? []).includes(node.data.path)) node.data.staged = true;
   }
   return [...box, ...nodes, ...removedSpecs(changes), ...edges.values()];
 }
