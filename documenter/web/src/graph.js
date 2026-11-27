@@ -133,8 +133,8 @@ export function behaviourElements(workspace, changes) {
     for (const spec of module.state_models.filter((model) => model.participants.length === 0)) {
       const id = `machine:${spec.path}`;
       machines.set(module.id, [...(machines.get(module.id) ?? []), id]);
-      // Named by its model, and by its module unless that has the same name.
-      const label = stem(spec.path) === module.name ? module.name : `${stem(spec.path)}\n${module.name}`;
+      // Named by its model alone: its module is in the sidebar.
+      const label = stem(spec.path);
       nodes.push({ data: { id, item: id, kind: "machine", label, module: module.id, path: spec.path, fileBacked: true } });
     }
     for (const oracle of module.oracles) {
@@ -240,7 +240,8 @@ function removedSpecs(changes) {
   for (const { spec } of removed) for (const child of spec.machine?.children ?? []) containers.set(child, spec.path);
   return removed.map(({ module, spec }) => {
     const name = module.split("::").at(-1);
-    const label = kind(spec) === "protocol" ? stem(spec.path).replaceAll("_", " ") : stem(spec.path) === name ? name : `${stem(spec.path)}\n${name}`;
+    const label = kind(spec) === "protocol" ? stem(spec.path).replaceAll("_", " ")
+      : kind(spec) === "machine" || stem(spec.path) === name ? stem(spec.path) : `${stem(spec.path)}\n${name}`;
     const container = containers.get(spec.path);
     return {
       data: {

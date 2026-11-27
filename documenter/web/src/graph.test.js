@@ -206,7 +206,7 @@ describe("behaviourElements", () => {
   const uses = elements.filter((element) => element.data.uses).map((element) => [element.data.source, element.data.target]);
 
   it("maps machines, protocols, computations, participants and the boundary, and no other modules", () => {
-    expect(byId["machine:src/watch/quint/debounce.qnt"]).toMatchObject({ kind: "machine", label: "debounce\nwatch" });
+    expect(byId["machine:src/watch/quint/debounce.qnt"]).toMatchObject({ kind: "machine", label: "debounce" });
     expect(byId["protocol:src/server/quint/saving.qnt"]).toMatchObject({ kind: "protocol", label: "saving" });
     expect(byId["oracle:src/server/oracle/Paths.lean"]).toMatchObject({ kind: "computation", label: "Paths\nserver" });
     expect(byId["web::sync"]).toMatchObject({ kind: "participant" });
