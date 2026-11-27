@@ -299,7 +299,9 @@ imports); each action is an event that guards on `<machine>State == From`,
 directly or through the module's `val`s, and sets `<machine>State' = To`,
 leaves it unchanged (`<machine>State' = <machine>State`, or `keep`), or picks
 a state with an `if` or a definition. A machine contains the machines it
-imports and calls actions of, not those it only reads, and each lives in the
+imports and calls actions of, not those it only reads; a model with no states
+of its own only wires machines together, so it is looked through, the machines
+it uses belonging to the machine using it. Each contained machine lives in the
 state its container is left in by the events that use it (states nothing
 leaves aside), or in the container as a whole when that is several states or
 any. When one machine contains all the others, the Behaviour view shows just

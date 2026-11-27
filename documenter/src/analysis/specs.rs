@@ -241,24 +241,7 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
         if !spec.participants.is_empty() || model.states.is_empty() {
             continue;
         }
-        let children = imports
-            .iter()
-            .filter(|(alias, path)| {
-                read.get(path).is_some_and(|(child, _)| {
-                    !child.states.is_empty()
-                        && model
-                            .calls
-                            .iter()
-                            .any(|(name, member)| name == alias && child.actions.contains(member))
-                })
-            })
-            .map(|(alias, path)| Child {
-                path: path.clone(),
-                state: read
-                    .get(path)
-                    .and_then(|(child, _)| home_state(model, alias, child)),
-            })
-            .collect();
+        let children = machine_children(model, imports, &read, &mut BTreeSet::new());
         spec.machine = Some(Machine {
             states: model.states.clone(),
             initial: model.initial.clone(),
@@ -275,6 +258,49 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
             children,
         });
     }
+}
+
+/// Each Quint model by path, with its imports as `(name, path)`.
+type ReadModels = std::collections::BTreeMap<String, (machine::Model, Vec<(String, String)>)>;
+
+/// The machines `model` contains (see `Child`): those it imports and calls
+/// actions of. A module it uses that has no states of its own only wires
+/// machines together, so it is looked through: the machines it contains are
+/// `model`'s, in the place the module has in `model`.
+fn machine_children(
+    model: &machine::Model,
+    imports: &[(String, String)],
+    read: &ReadModels,
+    seen: &mut BTreeSet<String>,
+) -> Vec<Child> {
+    let mut children = Vec::new();
+    for (alias, path) in imports {
+        let Some((child, child_imports)) = read.get(path) else {
+            continue;
+        };
+        let called = model
+            .calls
+            .iter()
+            .any(|(name, member)| name == alias && child.actions.contains(member));
+        if !called || !seen.insert(path.clone()) {
+            continue;
+        }
+        let state = home_state(model, alias, child);
+        if child.states.is_empty() {
+            for inner in machine_children(child, child_imports, read, seen) {
+                children.push(Child {
+                    path: inner.path,
+                    state: state.clone(),
+                });
+            }
+        } else {
+            children.push(Child {
+                path: path.clone(),
+                state,
+            });
+        }
+    }
+    children
 }
 
 /// The state of `parent` that the child it imports as `alias` lives in (see

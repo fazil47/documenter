@@ -487,6 +487,53 @@ mod tests {
     }
 
     #[test]
+    fn looks_through_modules_without_states_for_the_machines_they_contain() {
+        let temp = tempdir().unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        fs::create_dir_all(temp.path().join("src/quint")).unwrap();
+        fs::write(temp.path().join("src/lib.rs"), "").unwrap();
+        // The app runs a hub, which has no states and only drives a door.
+        fs::write(
+            temp.path().join("src/quint/app.qnt"),
+            "module app {\n  import hub as hub from \"./hub\"\n  type AppState = Off | On\n  var appState: AppState\n  \
+             action init = all { appState' = Off, hub::init }\n  \
+             action start = all { appState == Off, appState' = On, hub::open }\n  \
+             action poke = all { appState == On, appState' = On, hub::open }\n  \
+             action stop = all { appState == On, appState' = Off }\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/quint/hub.qnt"),
+            "module hub {\n  import door as door from \"./door\"\n  action init = door::init\n  action open = door::swing\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/quint/door.qnt"),
+            "module door {\n  type DoorState = Shut | Open\n  var doorState: DoorState\n  \
+             action init = doorState' = Shut\n  action swing = doorState' = Open\n}\n",
+        )
+        .unwrap();
+
+        let workspace = Workspace::load(temp.path()).unwrap();
+        let spec = |name: &str| {
+            workspace
+                .state_models("sample")
+                .iter()
+                .find(|spec| spec.path().ends_with(name))
+                .unwrap()
+        };
+        let children = &spec("app.qnt").machine.as_ref().unwrap().children;
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].path, "src/quint/door.qnt");
+        assert_eq!(children[0].state.as_deref(), Some("On"));
+        assert!(spec("hub.qnt").machine.is_none());
+    }
+
+    #[test]
     fn finds_protocols_and_warns_of_participants_that_are_not_modules() {
         let temp = tempdir().unwrap();
         fs::write(
