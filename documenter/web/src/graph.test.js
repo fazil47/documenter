@@ -257,6 +257,35 @@ describe("state machines", () => {
     expect(elements.find((element) => element.data.id === "machine:app/quint/event_loop.qnt").data.parent).toBeUndefined();
   });
 
+  it("draws no uses lines between machines nested together, and shows their changes", () => {
+    const nested = {
+      modules: [
+        ...workspace.modules,
+        {
+          id: "engine", crate_name: "engine", name: "engine", language: "rust", path: "engine.rs", oracles: [],
+          state_models: [spec("engine/quint/engine.qnt", machine(["Ready"], "Ready", []))],
+        },
+      ],
+      edges: [{ source: "app", target: "engine" }],
+    };
+    nested.modules[0] = {
+      ...nested.modules[0],
+      state_models: nested.modules[0].state_models.map((model) => model.path.endsWith("event_loop.qnt")
+        ? { ...model, machine: { ...model.machine, children: ["app/quint/window.qnt", "engine/quint/engine.qnt"] } }
+        : model),
+    };
+    const changes = {
+      specs: { "engine/quint/engine.qnt": "modified" },
+      removed_specs: [{ module: "app", spec: spec("app/quint/old.qnt", machine(["A"], "A", [])) }],
+    };
+    const elements = behaviourElements(nested, changes);
+    expect(elements.filter((element) => element.data.uses)).toEqual([]);
+    expect(elements.find((element) => element.data.id === "machine:engine/quint/engine.qnt").data.change).toBe("modified");
+    const ghost = elements.find((element) => element.data.id === "machine:app/quint/old.qnt");
+    expect(ghost.data.change).toBe("removed");
+    expect(ghost.data.item).toBeUndefined();
+  });
+
   it("draws a machine's states, its initial state, and one arrow per pair of states", () => {
     const elements = machineElements(workspace, "app/quint/event_loop.qnt");
     expect(elements.filter((element) => element.data.kind === "state").map((element) => [element.data.label, Boolean(element.data.initial)]))

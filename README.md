@@ -123,7 +123,9 @@ In a git repository, the graph shows what changed since the last commit, as
 modules whose file, test files or specs changed are amber, and modules the last
 commit has that are gone are drawn as red ghosts, crossed out, with their old
 edges dashed. A folded module's change shows on the module it is folded into.
-Committing, checking out or staging updates the colours.
+The Behaviour view colours its state machines, protocols and computations the
+same way, by their spec files, with the last commit's specs that are gone as
+red ghosts. Committing, checking out or staging updates the colours.
 
 Source pages mark the same changes, line by line, in the editor's gutter:
 green bars for added lines, amber for changed ones, and a red tick where lines
@@ -289,7 +291,8 @@ directly or through the module's `val`s, and sets `<machine>State' = To`,
 leaves it unchanged (`<machine>State' = <machine>State`, or `keep`), or picks
 a state with an `if` or a definition. A machine contains the machines it
 imports and calls actions of, not those it only reads. In the Behaviour view a
-machine is drawn inside the machine containing it; double-clicking it, or
+machine is drawn inside the machine containing it, with no uses lines between
+machines nested together; double-clicking it, or
 **Open state diagram** in its sidebar, drills into its states and transitions,
 each arrow labelled with the events that take it, and its sidebar links the
 machines it is inside and contains. Only these patterns are read: an event

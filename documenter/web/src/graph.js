@@ -106,8 +106,10 @@ const stem = (path) => path.split("/").pop().replace(/\.[^.]+$/u, "");
 // as a participant) use another module's when its module reaches that one
 // through modules with no node here, and its own module's computations; a module with only
 // computations uses through each of them. Modules nothing specifies have no
-// node, and nodes nothing links sit apart, in a box of their own.
-export function behaviourElements(workspace) {
+// node, and nodes nothing links sit apart, in a box of their own. With
+// `changes` (see `graphElements`), each spec's node shows its change since the
+// last commit, and specs the last commit has that are gone show as red ghosts.
+export function behaviourElements(workspace, changes) {
   const nodes = [];
   const machines = new Map();
   const computations = new Map();
@@ -179,21 +181,24 @@ export function behaviourElements(workspace) {
     }
   }
 
-  // A machine sits inside the machine that contains it, which needs no `uses`
-  // line to either.
+  // A machine sits inside the machine that contains it. Machines nested
+  // together get no `uses` lines between them: the nesting is how they relate,
+  // and a line from the module graph would credit one machine with what its
+  // module's other code uses.
   const containers = machineContainers(workspace);
-  const within = (id, ancestor) => {
-    for (let current = containers.get(id); current; current = containers.get(current)) if (current === ancestor) return true;
-    return false;
+  const root = (path) => {
+    let current = path;
+    while (containers.has(current)) current = containers.get(current);
+    return current;
   };
   for (const node of nodes) {
     const container = node.data.kind === "machine" && containers.get(node.data.path);
     if (container) node.data.parent = `machine:${container}`;
   }
+  const machinePath = (id) => (id.startsWith("machine:") ? id.slice("machine:".length) : null);
   for (const [id, edge] of edges) {
-    if (!edge.data.uses) continue;
-    const [source, target] = [edge.data.source, edge.data.target].map((end) => end.replace(/^machine:/u, ""));
-    if (within(source, target) || within(target, source)) edges.delete(id);
+    const [source, target] = [machinePath(edge.data.source), machinePath(edge.data.target)];
+    if (edge.data.uses && source && target && root(source) === root(target)) edges.delete(id);
   }
 
   const linked = new Set([...edges.values()].flatMap((edge) => [edge.data.source, edge.data.target]));
@@ -201,7 +206,37 @@ export function behaviourElements(workspace) {
   const apart = nodes.filter((node) => !linked.has(node.data.id));
   for (const node of apart) node.data.parent = "__unlinked__";
   const box = apart.length > 0 ? [{ data: { id: "__unlinked__", label: "linked to nothing yet", box: true } }] : [];
-  return [...box, ...nodes, ...edges.values()];
+  for (const node of nodes) {
+    const change = node.data.path && changes?.specs?.[node.data.path];
+    if (change) node.data.change = change;
+  }
+  return [...box, ...nodes, ...removedSpecs(changes), ...edges.values()];
+}
+
+// The last commit's specs that are gone, drawn as they were, in red, and a
+// removed machine inside its removed container.
+function removedSpecs(changes) {
+  const removed = changes?.removed_specs ?? [];
+  const kind = (spec) => (spec.path.endsWith(".lean") ? "computation" : spec.participants.length > 0 ? "protocol" : "machine");
+  const prefix = { machine: "machine", protocol: "protocol", computation: "oracle" };
+  const containers = new Map();
+  for (const { spec } of removed) for (const child of spec.machine?.children ?? []) containers.set(child, spec.path);
+  return removed.map(({ module, spec }) => {
+    const name = module.split("::").at(-1);
+    const label = kind(spec) === "protocol" ? stem(spec.path).replaceAll("_", " ") : stem(spec.path) === name ? name : `${stem(spec.path)}\n${name}`;
+    const container = containers.get(spec.path);
+    return {
+      data: {
+        id: `${prefix[kind(spec)]}:${spec.path}`,
+        kind: kind(spec),
+        label,
+        path: spec.path,
+        change: "removed",
+        fileBacked: true,
+        ...(container && { parent: `machine:${container}` }),
+      },
+    };
+  });
 }
 
 // Each machine's spec, by its path, with the module it is beside.

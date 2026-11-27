@@ -265,6 +265,19 @@ function graphStyle() {
         "control-point-step-size": 60,
       },
     },
+    // Changes since the last commit, over each kind's own colours.
+    {
+      selector: "node[kind][change = 'added']",
+      style: { "border-color": color("--git-added"), "border-width": 3, "background-color": color("--git-added-bg") },
+    },
+    {
+      selector: "node[kind][change = 'modified']",
+      style: { "border-color": color("--git-modified"), "border-width": 3, "background-color": color("--git-modified-bg") },
+    },
+    {
+      selector: "node[kind][change = 'removed']",
+      style: { "border-color": color("--git-removed"), "border-width": 2, "border-style": "dashed", color: color("--git-removed"), "background-color": color("--git-removed-bg"), "text-decoration": "line-through" },
+    },
     {
       selector: "edge[?uses]",
       style: { "target-arrow-shape": "triangle", "arrow-scale": 0.8 },
@@ -327,7 +340,7 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
   // file edited), and a new graph is laid out afresh, losing what was moved.
   const elementsJson = useMemo(
     () => JSON.stringify(
-      view === "behaviour" ? behaviourElements(workspace)
+      view === "behaviour" ? behaviourElements(workspace, changes)
         : viewedMachine(view) ? machineElements(workspace, viewedMachine(view))
           : graphElements(workspace, changes),
     ),

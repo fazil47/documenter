@@ -11,7 +11,7 @@ use anyhow::{Context, bail};
 use serde::Serialize;
 
 use super::Workspace;
-use super::model::{Edge, Module};
+use super::model::{Edge, Module, Spec};
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub(crate) struct Changes {
@@ -21,6 +21,16 @@ pub(crate) struct Changes {
     removed: Vec<Module>,
     /// The last commit's edges from or to a removed module.
     removed_edges: Vec<Edge>,
+    /// Each changed spec's change (state models and oracles), by path.
+    specs: BTreeMap<String, ModuleChange>,
+    /// The last commit's specs that are gone now, with the modules they were beside.
+    removed_specs: Vec<RemovedSpec>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct RemovedSpec {
+    module: String,
+    spec: Spec,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -68,6 +78,7 @@ impl ChangeTracker {
         }
         let mut changes = Changes {
             modules: module_changes(workspace, &files),
+            specs: spec_changes(workspace, &files),
             ..Changes::default()
         };
         // A repository without commits has nothing to remove.
@@ -123,7 +134,57 @@ impl Changes {
             })
             .cloned()
             .collect();
+        let specs = |workspace: &Workspace| {
+            workspace
+                .modules
+                .iter()
+                .flat_map(|module| {
+                    module
+                        .state_models
+                        .iter()
+                        .chain(&module.oracles)
+                        .map(move |spec| (module, spec))
+                })
+                .map(|(module, spec)| (module.id.clone(), spec.clone()))
+                .collect::<Vec<_>>()
+        };
+        let current = specs(workspace)
+            .into_iter()
+            .map(|(_, spec)| spec.path)
+            .collect::<HashSet<_>>();
+        self.removed_specs = specs(committed)
+            .into_iter()
+            .filter(|(_, spec)| !current.contains(&spec.path))
+            .map(|(module, spec)| RemovedSpec { module, spec })
+            .collect();
     }
+}
+
+/// The specs whose files changed: added when new, otherwise modified.
+fn spec_changes(
+    workspace: &Workspace,
+    files: &[(PathBuf, FileChange)],
+) -> BTreeMap<String, ModuleChange> {
+    let paths = workspace
+        .modules
+        .iter()
+        .flat_map(|module| module.state_models.iter().chain(&module.oracles))
+        .map(|spec| spec.path.as_str())
+        .collect::<HashSet<_>>();
+    files
+        .iter()
+        .filter_map(|(path, change)| {
+            let relative = super::relative_path(workspace.root(), path);
+            paths.contains(relative.as_str()).then(|| {
+                let change = if *change == FileChange::Added {
+                    ModuleChange::Added
+                } else {
+                    ModuleChange::Modified
+                };
+                (relative, change)
+            })
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,6 +363,8 @@ mod tests {
         write(root, "src/engine.rs", "pub fn run() {}\n");
         write(root, "src/old.rs", "use crate::engine;\n");
         write(root, "src/same.rs", "pub fn same() {}\n");
+        write(root, "src/quint/kept.qnt", "module kept {}\n");
+        write(root, "src/quint/gone.qnt", "module gone {}\n");
         run(root, &["init", "-q"]);
         run(root, &["add", "."]);
         run(
@@ -327,6 +390,9 @@ mod tests {
         write(root, "src/engine.rs", "pub fn run() { let _ = 1; }\n");
         write(root, "src/fresh.rs", "pub fn new() {}\n");
         fs::remove_file(root.join("src/old.rs")).unwrap();
+        write(root, "src/quint/kept.qnt", "module kept { val x = 1 }\n");
+        write(root, "src/quint/fresh.qnt", "module fresh {}\n");
+        fs::remove_file(root.join("src/quint/gone.qnt")).unwrap();
         let workspace = Workspace::load(root).unwrap();
         let changes = tracker.changes(&workspace);
 
@@ -345,6 +411,25 @@ mod tests {
                 .map(|module| module.id.as_str())
                 .collect::<Vec<_>>(),
             ["sample::old"]
+        );
+        assert_eq!(
+            changes
+                .specs
+                .iter()
+                .map(|(path, change)| (path.as_str(), *change))
+                .collect::<Vec<_>>(),
+            [
+                ("src/quint/fresh.qnt", ModuleChange::Added),
+                ("src/quint/kept.qnt", ModuleChange::Modified)
+            ]
+        );
+        assert_eq!(
+            changes
+                .removed_specs
+                .iter()
+                .map(|removed| removed.spec.path.as_str())
+                .collect::<Vec<_>>(),
+            ["src/quint/gone.qnt"]
         );
         assert!(
             changes
