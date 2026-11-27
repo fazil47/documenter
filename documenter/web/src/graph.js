@@ -283,6 +283,26 @@ export function rootMachine(workspace) {
   return roots.length === 1 ? roots[0] : null;
 }
 
+// The Behaviour view of a codebase whose machines all sit inside one: that
+// machine alone, to open, in its changes' colours (see `behaviourElements`).
+export function rootElements(workspace, path, changes) {
+  const module = machineSpecs(workspace).get(path)?.module.id;
+  const change = changes?.specs?.[path];
+  return [{
+    data: {
+      id: `machine:${path}`,
+      item: `machine:${path}`,
+      kind: "machine",
+      label: stem(path),
+      module,
+      path,
+      fileBacked: true,
+      ...(change && { change }),
+      ...(change && (changes.staged ?? []).includes(path) && { staged: true }),
+    },
+  }];
+}
+
 // The machines from the outermost one down to `path`.
 export function machineChain(workspace, path) {
   const containers = machineContainers(workspace);

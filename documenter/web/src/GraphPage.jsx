@@ -5,7 +5,7 @@ import elk from "cytoscape-elk";
 import { routes, WORKSPACE } from "./api.js";
 import LanguageIcon from "./LanguageIcon.jsx";
 import Properties from "./Properties.jsx";
-import { behaviourElements, boxId, boxName, graphElements, machineChain, machineElements, machineName, rootMachine, shownModule } from "./graph.js";
+import { behaviourElements, boxId, boxName, graphElements, machineChain, machineElements, machineName, rootElements, rootMachine, shownModule } from "./graph.js";
 
 cytoscape.use(elk);
 
@@ -350,17 +350,17 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
   const [view, setView] = useState(viewFromUrl);
   // Kept by content: the workspace reloads on every change (a note saved, a
   // file edited), and a new graph is laid out afresh, losing what was moved.
-  // The machine whose state diagram the view shows: the one asked for, or in
-  // the Behaviour view the outermost machine, when there is just one.
+  // The machine whose state diagram the view shows, if any. With one outermost
+  // machine, the Behaviour view is just that machine, to open.
   const root = useMemo(() => rootMachine(workspace), [workspace]);
-  const machine = viewedMachine(view) ?? (view === "behaviour" ? root : null);
+  const machine = viewedMachine(view);
   const elementsJson = useMemo(
     () => JSON.stringify(
       machine ? machineElements(workspace, machine)
-        : view === "behaviour" ? behaviourElements(workspace, changes)
+        : view === "behaviour" ? (root ? rootElements(workspace, root, changes) : behaviourElements(workspace, changes))
           : graphElements(workspace, changes),
     ),
-    [workspace, changes, view, machine],
+    [workspace, changes, view, machine, root],
   );
   const elements = useMemo(() => JSON.parse(elementsJson), [elementsJson]);
   const boxes = useMemo(() => elements.filter((element) => element.data.box).map((element) => element.data), [elements]);
@@ -595,7 +595,7 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
                 {" › "}
                 {index === chain.length - 1
                   ? machineName(path)
-                  : <button type="button" className="crumb-link" onClick={() => showView(path === root ? "behaviour" : `machine:${path}`)}>{machineName(path)}</button>}
+                  : <button type="button" className="crumb-link" onClick={() => showView(`machine:${path}`)}>{machineName(path)}</button>}
               </span>
             ))}
           </nav>

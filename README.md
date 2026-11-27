@@ -301,10 +301,11 @@ a state with an `if` or a definition. A machine contains the machines it
 imports and calls actions of, not those it only reads, and each lives in the
 state its container is left in by the events that use it (states nothing
 leaves aside), or in the container as a whole when that is several states or
-any. When one machine contains all the others, the Behaviour view opens on its
-state diagram: its states and transitions, each arrow labelled with the events
-that take it, and the machines it contains as double-bordered boxes inside the
-state they live in, or beside the states. Double-clicking one opens its own
+any. When one machine contains all the others, the Behaviour view shows just
+that machine; double-clicking it opens its state diagram: its states and
+transitions, each arrow labelled with the events that take it, and the
+machines it contains as double-bordered boxes inside the state they live in, or
+beside the states. Double-clicking one opens its own
 diagram the same way, and the breadcrumb leads back up. With several outermost
 machines, the view maps them as boxes, each machine inside the one containing
 it, with no uses lines between machines nested together; double-clicking one,

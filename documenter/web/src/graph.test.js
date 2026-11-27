@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { behaviourElements, graphElements, machineElements } from "./graph.js";
+import { behaviourElements, graphElements, machineElements, rootElements, rootMachine } from "./graph.js";
 
 describe("graphElements", () => {
   it("contracts folded modules into their nearest visible parents", () => {
@@ -303,6 +303,13 @@ describe("state machines", () => {
     const ghost = elements.find((element) => element.data.id === "machine:app/quint/old.qnt");
     expect(ghost.data.change).toBe("removed");
     expect(ghost.data.item).toBeUndefined();
+  });
+
+  it("shows a codebase whose machines sit inside one as that machine alone", () => {
+    expect(rootMachine(workspace)).toBe("app/quint/event_loop.qnt");
+    expect(rootElements(workspace, "app/quint/event_loop.qnt").map((element) => element.data)).toMatchObject([
+      { id: "machine:app/quint/event_loop.qnt", kind: "machine", label: "event_loop", module: "app" },
+    ]);
   });
 
   it("draws a contained machine as a box in the state it lives in, or beside the states", () => {
