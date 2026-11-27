@@ -120,7 +120,16 @@ function LanguageServer({ moduleId, testFile, lookups }) {
 }
 
 // The source of module `moduleId`, or `testFile` if it is one of the module's test files.
-export default function CodePage({ moduleId, testFile, folder, workspaceRevision }) {
+// Where leaving a source page goes: back to the Behaviour view element a spec
+// was opened from, highlighted, or else to the module in the graph.
+function backTo(moduleId, from) {
+  if (!from) return { href: routes.graph({ focus: moduleId }), label: moduleId };
+  const path = from.slice(from.indexOf(":") + 1);
+  return { href: routes.graph({ view: "behaviour", focus: from }), label: path.split("/").pop().replace(/\.[^.]+$/u, "") };
+}
+
+export default function CodePage({ moduleId, testFile, from, folder, workspaceRevision }) {
+  const back = backTo(moduleId, from);
   const [source, setSource] = useState(null);
   const [file, setFile] = useState(null);
   const [generation, setGeneration] = useState(0);
@@ -239,7 +248,7 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
       setExternalChange(false);
       setStatus("Saved");
       if (quitAfterSave.current) {
-        leavePage(routes.graph({ focus: moduleId }), leaving);
+        leavePage(back.href, leaving);
       }
     } catch (reason) {
       quitAfterSave.current = false;
@@ -253,7 +262,7 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
     } finally {
       setEditing(true);
     }
-  }, [source, moduleId, testFile]);
+  }, [source, moduleId, testFile, back.href]);
 
   // Saving ends the edit session so Pierre hands back the final file; editing resumes after the PUT.
   const save = useCallback(() => {
@@ -361,7 +370,7 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
     // Returns an error for the Helix status line when the command cannot run.
     const leave = (force) => {
       if (dirty && !force) return "unsaved changes; use :q! to discard them or :wq to save first";
-      leavePage(routes.graph({ focus: moduleId }), leaving);
+      leavePage(back.href, leaving);
       return undefined;
     };
     if (command.type === "write") {
@@ -385,7 +394,7 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
       window.history.go(command.direction);
     }
     return undefined;
-  }, [dirty, save, load, moduleId, navigate, base]);
+  }, [dirty, save, load, moduleId, navigate, base, back.href]);
 
   useEffect(() => {
     const actions = helixActions.current;
@@ -429,7 +438,7 @@ export default function CodePage({ moduleId, testFile, folder, workspaceRevision
     <main className="code-page">
       <header className="topbar editor-toolbar">
         <a className="brand" href={routes.graph()} onClick={() => rememberInHistory({ helixNewer: false })}>{folder}</a>
-        <a className="back-link" href={routes.graph({ focus: moduleId })} onClick={() => rememberInHistory({ helixNewer: false })}>← {moduleId}</a>
+        <a className="back-link" href={back.href} onClick={() => rememberInHistory({ helixNewer: false })}>← {back.label}</a>
         <button className={helixEnabled ? "toggle active" : "toggle"} type="button" aria-pressed={helixEnabled} onClick={toggleHelix}>Helix</button>
         {base !== undefined && (
           <button className={showChanges ? "toggle active" : "toggle"} type="button" aria-pressed={showChanges} title="What changed since the last commit, inline (g o)" onClick={() => { setShowChanges((current) => !current); editor?.focus(); }}>

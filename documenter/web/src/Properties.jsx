@@ -194,9 +194,11 @@ function Participants({ spec, onSelect }) {
 // files do. A state model is a machine of the module, or a protocol between
 // its participants.
 function Spec({ spec, module, model, onSelect }) {
+  // The Behaviour view element it is, for the source view to lead back to.
+  const element = `${model ? (spec.participants.length > 0 ? "protocol" : "machine") : "oracle"}:${spec.path}`;
   return (
     <div className="spec-card">
-      <a className="spec-open" href={routes.code(module, { file: spec.path })}>
+      <a className="spec-open" href={routes.code(module, { file: spec.path, from: element })}>
         <code>{spec.path.split("/").pop()}</code>
         {model && <span className="badge">{spec.participants.length > 0 ? "protocol" : "machine"}</span>}
         {spec.summary && <span className="spec-summary">{spec.summary}</span>}
