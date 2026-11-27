@@ -255,12 +255,21 @@ impl Workspace {
     }
 
     /// The absolute path of `file`, given relative to the root, if it holds
-    /// tests of `module_id`.
-    pub(crate) fn test_file(&self, module_id: &str, file: &str) -> Option<PathBuf> {
-        self.tests(module_id)
-            .iter()
-            .any(|test| test.file() == Some(file))
-            .then(|| self.root.join(file))
+    /// tests of `module_id` or is a spec beside it: a state model or an oracle.
+    pub(crate) fn module_file(&self, module_id: &str, file: &str) -> Option<PathBuf> {
+        let spec = self.module(module_id).is_some_and(|module| {
+            module
+                .state_models
+                .iter()
+                .chain(&module.oracles)
+                .any(|spec| spec.path == file)
+        });
+        (spec
+            || self
+                .tests(module_id)
+                .iter()
+                .any(|test| test.file() == Some(file)))
+        .then(|| self.root.join(file))
     }
 
     /// The module `path` belongs to: the module whose source it is, or whose
@@ -505,6 +514,17 @@ mod tests {
             protocol.path()
         );
         assert!(workspace.protocols("sample::frame").is_empty());
+        // A spec opens like a module's own file, but only beside its module.
+        assert!(
+            workspace
+                .module_file("sample", "src/quint/handshake.qnt")
+                .is_some()
+        );
+        assert!(
+            workspace
+                .module_file("sample::engine", "src/quint/handshake.qnt")
+                .is_none()
+        );
         assert_eq!(
             workspace.warnings(),
             [

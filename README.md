@@ -160,7 +160,8 @@ everything but the module and what it depends on fades, and a sidebar on the
 right shows its documentation, its files (its own and its submodules' source and
 test files, in a folder tree like an editor's explorer, each opening in the
 source view), and its notes; an element
-of the Behaviour view shows its specification. Clicking a crate's or package's
+of the Behaviour view shows its specification, which opens in the source view
+like a module's own files, Git changes and Helix included. Clicking a crate's or package's
 box focuses it as a whole, with all its modules' files and its own notes.
 **Notes** in the top bar shows the notes about the workspace as a whole, about
 no one module; the API names their subject `*`.

@@ -888,11 +888,11 @@ async fn ensure_note_subject(state: &AppState, module: &str) -> ApiResult<()> {
     }
 }
 
-/// The module's source file, or `file` if it is one of the module's test files.
+/// The module's source file, or `file` if it is one of its test files or specs.
 async fn source_path(state: &AppState, module: &str, file: Option<&str>) -> ApiResult<PathBuf> {
     let model = state.model.read().await;
     match file {
-        Some(file) => model.workspace.test_file(module, file),
+        Some(file) => model.workspace.module_file(module, file),
         None => model.workspace.source_path(module).map(Path::to_path_buf),
     }
     .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "source file not found"))

@@ -190,23 +190,22 @@ function Participants({ spec, onSelect }) {
   );
 }
 
-// A file that specifies a module, with its source a click away. A state model
-// is a machine of the module, or a protocol between its participants.
-function Spec({ spec, model, onSelect, open = false }) {
+// A file that specifies `module`, opening in the source view, as its other
+// files do. A state model is a machine of the module, or a protocol between
+// its participants.
+function Spec({ spec, module, model, onSelect }) {
   return (
-    <details open={open}>
-      <summary>
+    <div className="spec-card">
+      <a className="spec-open" href={routes.code(module, { file: spec.path })}>
         <code>{spec.path.split("/").pop()}</code>
         {model && <span className="badge">{spec.participants.length > 0 ? "protocol" : "machine"}</span>}
         {spec.summary && <span className="spec-summary">{spec.summary}</span>}
-      </summary>
-      <p className="spec-path">{spec.path}</p>
+      </a>
       {spec.participants.length > 0 && <Participants spec={spec} onSelect={onSelect} />}
       {spec.imports.length > 0 && (
         <p className="spec-path">Imports {spec.imports.map((path) => path.split("/").pop()).join(", ")}</p>
       )}
-      <pre><code>{spec.source}</code></pre>
-    </details>
+    </div>
   );
 }
 
@@ -342,7 +341,7 @@ function MachineProperties({ path, workspace, onSelect, onOpenMachine }) {
         <p><ModuleLink id={module.id} onSelect={onSelect} /></p>
       </Section>
       <Section title="Specification">
-        <ul className="spec-list"><li><Spec spec={spec} model onSelect={onSelect} /></li></ul>
+        <ul className="spec-list"><li><Spec spec={spec} module={module.id} model onSelect={onSelect} /></li></ul>
       </Section>
     </>
   );
@@ -433,7 +432,7 @@ function BehaviourProperties({ element, workspace, elements, onSelect, onSelectE
       )}
       {spec && (
         <Section title="Specification">
-          <ul className="spec-list"><li><Spec spec={spec} model={element.kind !== "computation"} onSelect={onSelect} open /></li></ul>
+          <ul className="spec-list"><li><Spec spec={spec} module={element.module} model={element.kind !== "computation"} onSelect={onSelect} /></li></ul>
         </Section>
       )}
     </>
