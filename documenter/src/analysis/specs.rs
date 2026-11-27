@@ -19,7 +19,7 @@ use std::path::Path;
 
 mod machine;
 
-use super::model::{Language, Machine, Module, Participant, Spec, Transition, summary};
+use super::model::{Child, Language, Machine, Module, Participant, Spec, Transition, summary};
 use super::{javascript, rust};
 
 /// Fills in the state models and oracles of `modules`, whose files are under
@@ -252,7 +252,12 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
                             .any(|(name, member)| name == alias && child.actions.contains(member))
                 })
             })
-            .map(|(_, path)| path.clone())
+            .map(|(alias, path)| Child {
+                path: path.clone(),
+                state: read
+                    .get(path)
+                    .and_then(|(child, _)| home_state(model, alias, child)),
+            })
             .collect();
         spec.machine = Some(Machine {
             states: model.states.clone(),
@@ -269,6 +274,44 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
                 .collect(),
             children,
         });
+    }
+}
+
+/// The state of `parent` that the child it imports as `alias` lives in (see
+/// `Child`): where the events using the child's actions leave the parent,
+/// other than states nothing leaves, if that is one state.
+fn home_state(parent: &machine::Model, alias: &str, child: &machine::Model) -> Option<String> {
+    let used = |mentions: &std::collections::BTreeSet<(String, String)>| {
+        mentions.iter().any(|(name, member)| {
+            name == alias
+                && child.actions.contains(member)
+                && !matches!(member.as_str(), "init" | "keep")
+        })
+    };
+    let ends = parent
+        .states
+        .iter()
+        .filter(|state| {
+            !parent
+                .transitions
+                .iter()
+                .any(|(from, to, _, _)| from == *state && to != *state)
+        })
+        .collect::<Vec<_>>();
+    let mut states = BTreeSet::new();
+    for (after, _) in parent.uses.iter().filter(|(_, mentions)| used(mentions)) {
+        states.extend(
+            after
+                .as_ref()?
+                .iter()
+                .filter(|state| !ends.contains(state))
+                .cloned(),
+        );
+    }
+    let mut states = states.into_iter();
+    match (states.next(), states.next()) {
+        (Some(state), None) => Some(state),
+        _ => None,
     }
 }
 
@@ -331,6 +374,31 @@ mod tests {
             lean_imports("import Lean.Data.Json\nimport a.b.C\n\ndef x := 1"),
             ["Lean.Data.Json", "a.b.C"]
         );
+    }
+
+    #[test]
+    fn places_a_child_machine_in_the_state_its_container_uses_it_in() {
+        let child = machine::read(
+            "module door {\n  type DoorState = Shut | Open\n  var doorState: DoorState\n  action init = doorState' = Shut\n  action swing = doorState' = Open\n}\n",
+        );
+        let parent = |body: &str| {
+            machine::read(&format!(
+                "module house {{\n  import door as door from \"./door\"\n  type HouseState = Empty | Lived | Gone\n  var houseState: HouseState\n  action init = all {{ houseState' = Empty, door::init }}\n{body}\n}}\n"
+            ))
+        };
+        // Entered and used in Lived: the door lives there; Gone, which nothing leaves, does not count.
+        let lived = parent(
+            "  action moveIn = all { houseState == Empty, houseState' = Lived, door::swing }\n  action knock = all { houseState == Lived, houseState' = Lived, door::swing }\n  action burn = all { houseState == Lived, houseState' = Gone, door::swing }\n  action stay = all { houseState == Gone, houseState' = Gone }",
+        );
+        assert_eq!(home_state(&lived, "door", &child).as_deref(), Some("Lived"));
+        // Used whatever the house's state: the door belongs to the whole house.
+        let anywhere = parent("  action knock = all { houseState' = houseState, door::swing }");
+        assert_eq!(home_state(&anywhere, "door", &child), None);
+        // Used in two states that both go on: the whole house too.
+        let both = parent(
+            "  action moveIn = all { houseState == Empty, houseState' = Lived, door::swing }\n  action leave = all { houseState == Lived, houseState' = Empty, door::swing }",
+        );
+        assert_eq!(home_state(&both, "door", &child), None);
     }
 
     #[test]

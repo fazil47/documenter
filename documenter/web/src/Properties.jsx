@@ -320,7 +320,9 @@ function MachineStructure({ path, workspace, onOpenMachine }) {
       {container && <Section title="Inside"><p>{open(container)}</p></Section>}
       {machine.children.length > 0 && (
         <Section title="Contains">
-          <ul className="plain-list">{machine.children.map((child) => <li key={child}>{open(child)}</li>)}</ul>
+          <ul className="plain-list">
+            {machine.children.map((child) => <li key={child.path}>{open(child.path)}{child.state && <span className="empty-copy"> in {child.state}</span>}</li>)}
+          </ul>
         </Section>
       )}
     </>
@@ -458,6 +460,8 @@ export default function Properties({ machine, onOpenMachine, whole, folder, modu
       <button className="properties-close" type="button" aria-label="Close" onClick={onClose}>×</button>
       {diagram && element?.kind === "state"
         ? <StateProperties path={machine} state={element.label} workspace={workspace} onSelectElement={onSelectElement} />
+        : diagram && element?.kind === "machine"
+        ? <BehaviourProperties element={element} workspace={workspace} elements={elements} onSelect={onSelect} onSelectElement={onSelectElement} onOpenMachine={onOpenMachine} />
         : diagram
         ? <MachineProperties path={machine} workspace={workspace} onSelect={onSelect} onOpenMachine={onOpenMachine} />
         : whole

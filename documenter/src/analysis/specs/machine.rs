@@ -28,7 +28,13 @@ pub(super) struct Model {
     pub(super) actions: BTreeSet<String>,
     /// The `name::action` references to imported modules, as `(name, action)`.
     pub(super) calls: BTreeSet<(String, String)>,
+    pub(super) uses: Vec<Use>,
 }
+
+/// Where an event's branch leaves the machine, with the `name::member`
+/// references it makes: `None` when it can happen in any state and leave it
+/// as it was, so whatever it calls belongs to the whole machine.
+pub(super) type Use = (Option<BTreeSet<String>>, BTreeSet<(String, String)>);
 
 const KEYWORDS: [&str; 11] = [
     "action", "val", "def", "pure", "var", "type", "import", "export", "const", "temporal", "run",
@@ -119,6 +125,25 @@ pub(super) fn read(source: &str) -> Model {
         if name == "keep" || name == "step" {
             continue;
         }
+        for branch in machine.branches(body) {
+            let Some(targets) = &branch.to else { continue };
+            let anywhere =
+                branch.from.is_none() && targets.iter().any(|(target, _)| *target == Target::Same);
+            let from = branch
+                .from
+                .clone()
+                .unwrap_or_else(|| machine.states.iter().cloned().collect());
+            let after = targets
+                .iter()
+                .flat_map(|(target, _)| match target {
+                    Target::State(state) => vec![state.clone()],
+                    Target::Same => from.iter().cloned().collect(),
+                })
+                .collect();
+            model
+                .uses
+                .push(((!anywhere).then_some(after), branch.mentions.clone()));
+        }
         for (from, to, guard) in machine.transitions(body) {
             let transition = (from, to, name.clone(), guard);
             if !model.transitions.contains(&transition) {
@@ -154,6 +179,8 @@ struct Branch {
     from: Option<BTreeSet<String>>,
     to: Option<Vec<(Target, Vec<String>)>>,
     calls: Vec<String>,
+    /// Every `name::member` its items mention.
+    mentions: BTreeSet<(String, String)>,
 }
 
 impl Machine {
@@ -219,9 +246,15 @@ impl Machine {
             from: None,
             to: None,
             calls: Vec::new(),
+            mentions: BTreeSet::new(),
         };
         let mut nested = Vec::new();
         for item in items {
+            let nesting = block(without_local_definitions(item), "any").is_some()
+                || block(without_local_definitions(item), "all").is_some();
+            if !nesting {
+                level.mentions.extend(qualified_names(item));
+            }
             if block(without_local_definitions(item), "any").is_some()
                 || block(without_local_definitions(item), "all").is_some()
             {
@@ -253,6 +286,12 @@ impl Machine {
                 },
                 to: branch.to.or_else(|| level.to.clone()),
                 calls: level.calls.iter().chain(&branch.calls).cloned().collect(),
+                mentions: level
+                    .mentions
+                    .iter()
+                    .chain(&branch.mentions)
+                    .cloned()
+                    .collect(),
             })
             .collect()
     }

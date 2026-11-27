@@ -244,6 +244,7 @@ button.toggle.active { color: var(--on-accent); background: var(--toggle-active)
 .git-removed-lines { margin: 0; padding: 0 0 0 1ch; font: inherit; font-family: var(--diffs-font-family, "IBM Plex Mono", monospace); font-size: var(--diffs-font-size, 13px); line-height: var(--diffs-line-height, 20px); white-space: pre; color: var(--git-removed); background: var(--git-removed-bg); }
 .git-removed-lines.staged { color: color-mix(in srgb, var(--git-removed) 60%, transparent); background: color-mix(in srgb, var(--git-removed-bg) 50%, transparent); }
 .transition-list .guard { display: block; margin: 0.15rem 0 0.35rem 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-soft); font-size: 0.85em; }
+.crumb-link { padding: 0; border: 0; background: none; font: inherit; color: var(--link); cursor: pointer; }
 .map-crumb { font-family: "IBM Plex Mono", monospace; font-weight: 600; color: var(--text-soft); white-space: nowrap; }
 .helix-completions { position: absolute; bottom: 100%; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 0.2rem 1.2rem; max-height: 9rem; overflow-y: auto; margin: 0; padding: 0.4rem 0.8rem; list-style: none; background: var(--chrome); border-top: 1px solid var(--border); }
 .helix-completions .chosen { color: var(--on-accent); background: var(--link); border-radius: 3px; }

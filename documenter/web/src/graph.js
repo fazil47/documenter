@@ -237,7 +237,7 @@ function removedSpecs(changes) {
   const kind = (spec) => (spec.path.endsWith(".lean") ? "computation" : spec.participants.length > 0 ? "protocol" : "machine");
   const prefix = { machine: "machine", protocol: "protocol", computation: "oracle" };
   const containers = new Map();
-  for (const { spec } of removed) for (const child of spec.machine?.children ?? []) containers.set(child, spec.path);
+  for (const { spec } of removed) for (const child of spec.machine?.children ?? []) containers.set(child.path, spec.path);
   return removed.map(({ module, spec }) => {
     const name = module.split("::").at(-1);
     const label = kind(spec) === "protocol" ? stem(spec.path).replaceAll("_", " ")
@@ -270,9 +270,25 @@ export function machineSpecs(workspace) {
 export function machineContainers(workspace) {
   const containers = new Map();
   for (const [path, { spec }] of machineSpecs(workspace)) {
-    for (const child of spec.machine.children) containers.set(child, path);
+    for (const child of spec.machine.children) containers.set(child.path, path);
   }
   return containers;
+}
+
+// The machine every other machine is inside, if there is exactly one: the
+// Behaviour view opens on its state diagram.
+export function rootMachine(workspace) {
+  const containers = machineContainers(workspace);
+  const roots = [...machineSpecs(workspace).keys()].filter((path) => !containers.has(path));
+  return roots.length === 1 ? roots[0] : null;
+}
+
+// The machines from the outermost one down to `path`.
+export function machineChain(workspace, path) {
+  const containers = machineContainers(workspace);
+  const chain = [path];
+  while (containers.has(chain[0])) chain.unshift(containers.get(chain[0]));
+  return chain;
 }
 
 // A machine's name: its model's file name.
@@ -280,14 +296,32 @@ export const machineName = (path) => stem(path);
 
 // The state diagram of the machine at `path`: its states, a dot pointing at the
 // initial one, and its transitions, each pair of states joined by one arrow
-// labelled with every event that takes it.
+// labelled with every event that takes it. The machines it contains are boxes
+// inside the state they live in, or beside its states when they belong to it as
+// a whole, each opening its own diagram.
 export function machineElements(workspace, path) {
-  const machine = machineSpecs(workspace).get(path)?.spec.machine;
+  const specs = machineSpecs(workspace);
+  const machine = specs.get(path)?.spec.machine;
   if (!machine) return [];
   const id = (state) => `state:${state}`;
   const nodes = machine.states.map((state) => ({
     data: { id: id(state), item: id(state), kind: "state", label: state, fileBacked: true, ...(state === machine.initial && { initial: true }) },
   }));
+  for (const child of machine.children) {
+    const module = specs.get(child.path)?.module.id;
+    nodes.push({
+      data: {
+        id: `machine:${child.path}`,
+        item: `machine:${child.path}`,
+        kind: "machine",
+        label: stem(child.path),
+        module,
+        path: child.path,
+        fileBacked: true,
+        ...(child.state && { parent: id(child.state) }),
+      },
+    });
+  }
   const edges = new Map();
   for (const { from, to, event } of machine.transitions) {
     const key = `${from} -> ${to}`;

@@ -247,7 +247,10 @@ describe("behaviourElements", () => {
 });
 
 describe("state machines", () => {
-  const machine = (states, initial, transitions, children = []) => ({ states, initial, transitions, children });
+  // Children by path, or as `{ path, state }` for one that lives in a state.
+  const machine = (states, initial, transitions, children = []) => ({
+    states, initial, transitions, children: children.map((child) => (typeof child === "string" ? { path: child, state: null } : child)),
+  });
   const spec = (path, machineSpec) => ({ path, summary: "", participants: [], messages: [], imports: [], machine: machineSpec });
   const workspace = {
     modules: [
@@ -287,7 +290,7 @@ describe("state machines", () => {
     nested.modules[0] = {
       ...nested.modules[0],
       state_models: nested.modules[0].state_models.map((model) => model.path.endsWith("event_loop.qnt")
-        ? { ...model, machine: { ...model.machine, children: ["app/quint/window.qnt", "engine/quint/engine.qnt"] } }
+        ? { ...model, machine: { ...model.machine, children: [{ path: "app/quint/window.qnt", state: null }, { path: "engine/quint/engine.qnt", state: null }] } }
         : model),
     };
     const changes = {
@@ -300,6 +303,24 @@ describe("state machines", () => {
     const ghost = elements.find((element) => element.data.id === "machine:app/quint/old.qnt");
     expect(ghost.data.change).toBe("removed");
     expect(ghost.data.item).toBeUndefined();
+  });
+
+  it("draws a contained machine as a box in the state it lives in, or beside the states", () => {
+    const living = {
+      ...workspace,
+      modules: [{
+        ...workspace.modules[0],
+        state_models: [
+          spec("app/quint/event_loop.qnt", machine(["Suspended", "Running"], "Suspended", [], [{ path: "app/quint/window.qnt", state: "Running" }, "app/quint/clock.qnt"])),
+          spec("app/quint/window.qnt", machine(["NotCreated"], "NotCreated", [])),
+          spec("app/quint/clock.qnt", machine(["Ticking"], "Ticking", [])),
+        ],
+      }],
+    };
+    const elements = machineElements(living, "app/quint/event_loop.qnt");
+    const box = (path) => elements.find((element) => element.data.id === `machine:${path}`)?.data;
+    expect(box("app/quint/window.qnt")).toMatchObject({ kind: "machine", label: "window", parent: "state:Running", module: "app" });
+    expect(box("app/quint/clock.qnt").parent).toBeUndefined();
   });
 
   it("draws a machine's states, its initial state, and one arrow per pair of states", () => {

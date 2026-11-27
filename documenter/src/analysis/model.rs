@@ -138,9 +138,19 @@ pub(crate) struct Machine {
     pub(super) states: Vec<String>,
     pub(super) initial: Option<String>,
     pub(super) transitions: Vec<Transition>,
-    /// The paths of the machines it contains: those it imports and calls
-    /// actions of, rather than only reads.
-    pub(super) children: Vec<String>,
+    /// The machines it contains: those it imports and calls actions of,
+    /// rather than only reads.
+    pub(super) children: Vec<Child>,
+}
+
+/// A machine another contains, and the state of its container it lives in:
+/// the one its container is left in by the events that use it, not counting
+/// states nothing leaves. None when that is several states, or the events can
+/// happen in any state, so it belongs to the container as a whole.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Child {
+    pub(super) path: String,
+    pub(super) state: Option<String>,
 }
 
 /// `event` takes a machine from state `from` to state `to`, when its `guard`,

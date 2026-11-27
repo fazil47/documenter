@@ -5,7 +5,7 @@ import elk from "cytoscape-elk";
 import { routes, WORKSPACE } from "./api.js";
 import LanguageIcon from "./LanguageIcon.jsx";
 import Properties from "./Properties.jsx";
-import { behaviourElements, boxId, boxName, graphElements, machineElements, machineName, shownModule } from "./graph.js";
+import { behaviourElements, boxId, boxName, graphElements, machineChain, machineElements, machineName, rootMachine, shownModule } from "./graph.js";
 
 cytoscape.use(elk);
 
@@ -62,7 +62,8 @@ const machineLayout = {
 // The machine a view shows its state diagram of (`machine:<path>`), or null.
 const viewedMachine = (view) => (view.startsWith("machine:") ? view.slice("machine:".length) : null);
 
-const layoutFor = (view) => (view === "behaviour" ? behaviourLayout : viewedMachine(view) ? machineLayout : layoutOptions);
+// `machine` is the machine whose diagram the view shows, if any.
+const layoutFor = (view, machine) => (machine ? machineLayout : view === "behaviour" ? behaviourLayout : layoutOptions);
 
 // Camera moves, and Reset layout's node moves.
 const animation = { animate: true, animationDuration: 450, animationEasing: "ease-in-out-cubic" };
@@ -215,8 +216,9 @@ function graphStyle() {
       style: { "text-wrap": "wrap" },
     },
     {
+      // A double border tells a machine, which opens, from a state beside it.
       selector: "node[kind = 'machine']",
-      style: { height: 48, "border-width": 2, "border-color": "#0f766e", shape: "round-rectangle" },
+      style: { height: 48, "border-width": 5, "border-style": "double", "border-color": "#0f766e", shape: "round-rectangle" },
     },
     {
       selector: "node[kind = 'protocol']",
@@ -240,6 +242,11 @@ function graphStyle() {
     {
       selector: "node[kind = 'state']",
       style: { shape: "round-rectangle", height: 40, "border-width": 2, "border-color": "#0f766e" },
+    },
+    {
+      // A state holding the machines that live in it: its name above them.
+      selector: "node[kind = 'state']:parent",
+      style: { "text-valign": "top", "text-halign": "center", "text-margin-y": -6, padding: "24px", "background-color": color("--surface"), "background-opacity": 0.6 },
     },
     {
       selector: "node[?initial]",
@@ -343,13 +350,17 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
   const [view, setView] = useState(viewFromUrl);
   // Kept by content: the workspace reloads on every change (a note saved, a
   // file edited), and a new graph is laid out afresh, losing what was moved.
+  // The machine whose state diagram the view shows: the one asked for, or in
+  // the Behaviour view the outermost machine, when there is just one.
+  const root = useMemo(() => rootMachine(workspace), [workspace]);
+  const machine = viewedMachine(view) ?? (view === "behaviour" ? root : null);
   const elementsJson = useMemo(
     () => JSON.stringify(
-      view === "behaviour" ? behaviourElements(workspace, changes)
-        : viewedMachine(view) ? machineElements(workspace, viewedMachine(view))
+      machine ? machineElements(workspace, machine)
+        : view === "behaviour" ? behaviourElements(workspace, changes)
           : graphElements(workspace, changes),
     ),
-    [workspace, changes, view],
+    [workspace, changes, view, machine],
   );
   const elements = useMemo(() => JSON.parse(elementsJson), [elementsJson]);
   const boxes = useMemo(() => elements.filter((element) => element.data.box).map((element) => element.data), [elements]);
@@ -358,7 +369,6 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
   // A folded module has no node of its own, so the node showing it is
   // highlighted; the sidebar still shows the folded module.
   const focused = focus && (view !== "modules" ? focus : group ? boxId(group) : shownModule(workspace, focus));
-  const machine = viewedMachine(view);
 
   // Focus changes are browser history entries, so back steps out of them.
   const focusOn = useCallback((id) => {
@@ -498,7 +508,7 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
     graphRef.current = graph;
     // Hidden until laid out and focused, so the unarranged graph never shows.
     containerRef.current.style.visibility = "hidden";
-    const initial = graph.layout({ ...layoutFor(view), fit: false });
+    const initial = graph.layout({ ...layoutFor(view, machine), fit: false });
     initial.one("layoutstop", () => {
       if (graphRef.current !== graph) return;
       setReadyGraph(graph);
@@ -517,7 +527,7 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
       graphRef.current = null;
       graph.destroy();
     };
-  }, [elements, view, focusOn, showView]);
+  }, [elements, view, machine, focusOn, showView]);
 
   // Before paint, so a page opened already focused never shows the full graph.
   useLayoutEffect(() => {
@@ -565,7 +575,7 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
     graph.nodes().stop(true);
     clearFocus(graph);
     // The camera follows once the nodes have moved, so it never races the layout's own.
-    const layout = graph.layout({ ...layoutFor(view), ...animation, fit: false });
+    const layout = graph.layout({ ...layoutFor(view, machine), ...animation, fit: false });
     layout.one("layoutstop", () => graph.animate(fullView(graph), cameraMove));
     layout.run();
   }
@@ -578,7 +588,18 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
           <button className={view === "modules" ? "active" : ""} type="button" onClick={() => showView("modules")}>Modules</button>
           <button className={view !== "modules" ? "active" : ""} type="button" onClick={() => showView("behaviour")}>Behaviour</button>
         </div>
-        {machine && <span className="map-crumb">› {machineName(machine)}</span>}
+        {machine && (
+          <nav className="map-crumb" aria-label="Machines">
+            {machineChain(workspace, machine).map((path, index, chain) => (
+              <span key={path}>
+                {" › "}
+                {index === chain.length - 1
+                  ? machineName(path)
+                  : <button type="button" className="crumb-link" onClick={() => showView(path === root ? "behaviour" : `machine:${path}`)}>{machineName(path)}</button>}
+              </span>
+            ))}
+          </nav>
+        )}
         <form className="graph-search" onSubmit={search}>
           <label className="sr-only" htmlFor="module-search">Find module</label>
           <input
