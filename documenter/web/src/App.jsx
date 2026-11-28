@@ -22,7 +22,7 @@ function route() {
     // `file` opens one of the module's test files or specs instead of its
     // source; `from` is the Behaviour view element a spec was opened from.
     const params = new URLSearchParams(window.location.search);
-    return { name: "code", module: segments[1], file: params.get("file") || undefined, from: params.get("from") || undefined };
+    return { name: "code", module: segments[1], file: params.get("file") || undefined, from: params.get("from") || undefined, view: params.get("view") || undefined };
   }
   if (segments[0] === "notes" && segments.length === 3) {
     return { name: "note", module: segments[1], file: segments[2] };
@@ -93,7 +93,7 @@ export default function App() {
   if (current.name === "code") {
     return (
       <Suspense fallback={<main className="centered-state"><p>Loading code editor…</p></main>}>
-        <CodePage moduleId={current.module} testFile={current.file} from={current.from} folder={folder} workspaceRevision={revision} />
+        <CodePage moduleId={current.module} testFile={current.file} from={current.from} fromView={current.view} folder={folder} workspaceRevision={revision} />
       </Suspense>
     );
   }

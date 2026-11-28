@@ -323,7 +323,7 @@ A state diagram is drawn in a frame standing for its machine, tabbed
 breadcrumb, shows the machine's sidebar. Inside are its states and
 transitions, each arrow labelled with the events that take it. A machine it
 owns that lives in one of its states is a detail of that state: a
-double-bordered box there, with how many states it has, opening its own
+double-bordered box there, opening its own
 diagram on a double-click. Each such machine has an arrow into it from where
 it starts: the transition creating it, or the start dot when the owner's own
 `create` does, through a fork bar, as in UML, when it starts together with a

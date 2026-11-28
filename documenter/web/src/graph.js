@@ -454,16 +454,15 @@ function initials(elements, regionId) {
   return elements.filter((element) => element.data.initial && within(element.data.id)).map((element) => element.data.id);
 }
 
-// A machine to open, as a box: its name, and how many states it has.
+// A machine to open, as a box with its name; its double border says it opens.
 function box(specs, path, parent) {
-  const { spec, module } = specs.get(path) ?? {};
-  const states = spec?.machine?.states.length ?? 0;
+  const { module } = specs.get(path) ?? {};
   return {
     data: {
       id: `machine:${path}`,
       item: `machine:${path}`,
       kind: "machine",
-      label: states > 0 ? `${stem(path)}\n${states} state${states === 1 ? "" : "s"}` : stem(path),
+      label: stem(path),
       module: module?.id,
       path,
       fileBacked: true,

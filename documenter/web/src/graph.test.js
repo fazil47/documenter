@@ -326,7 +326,7 @@ describe("state machines", () => {
     };
     const elements = machineElements(living, "app/quint/event_loop.qnt");
     const box = (path) => elements.find((element) => element.data.id === `machine:${path}`)?.data;
-    expect(box("app/quint/window.qnt")).toMatchObject({ kind: "machine", label: "window\n1 state", parent: "state:Running", module: "app" });
+    expect(box("app/quint/window.qnt")).toMatchObject({ kind: "machine", label: "window", parent: "state:Running", module: "app" });
     expect(box("app/quint/clock.qnt").parent).toBe("frame:app/quint/event_loop.qnt");
     // Asked to, a machine living in a state is shown open there instead.
     const window = living.modules[0].state_models[0].machine.children[0];
@@ -419,7 +419,7 @@ describe("state machines", () => {
     expect(arrow("app/quint/binding.qnt#Unbound").steps).toEqual(["renderAcquired", "renderer.acquire", "graph.acquire", "binding.bind"]);
     // Shown as a box when asked, with how many states it has.
     const closed = machineElements(living, "app/quint/engine.qnt", { "app/quint/graph.qnt": "closed" });
-    expect(closed.find((element) => element.data.id === "machine:app/quint/graph.qnt").data.label).toBe("graph\n2 states");
+    expect(closed.find((element) => element.data.id === "machine:app/quint/graph.qnt").data.label).toBe("graph");
     expect(closed.some((element) => element.data.id === "region:app/quint/binding.qnt")).toBe(false);
   });
 

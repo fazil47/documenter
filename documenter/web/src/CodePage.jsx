@@ -122,14 +122,17 @@ function LanguageServer({ moduleId, testFile, lookups }) {
 // The source of module `moduleId`, or `testFile` if it is one of the module's test files.
 // Where leaving a source page goes: back to the Behaviour view element a spec
 // was opened from, highlighted, or else to the module in the graph.
-function backTo(moduleId, from) {
+// Where the back link leads: the graph view the file was opened from (`view`,
+// the Behaviour view by default) with what was selected there (`from`),
+// named after the file; or the module, in the module graph.
+function backTo(moduleId, from, view, file) {
   if (!from) return { href: routes.graph({ focus: moduleId }), label: moduleId };
-  const path = from.slice(from.indexOf(":") + 1);
-  return { href: routes.graph({ view: "behaviour", focus: from }), label: path.split("/").pop().replace(/\.[^.]+$/u, "") };
+  const path = file ?? from.slice(from.indexOf(":") + 1);
+  return { href: routes.graph({ view: view ?? "behaviour", focus: from }), label: path.split("/").pop().replace(/\.[^.]+$/u, "") };
 }
 
-export default function CodePage({ moduleId, testFile, from, folder, workspaceRevision }) {
-  const back = backTo(moduleId, from);
+export default function CodePage({ moduleId, testFile, from, fromView, folder, workspaceRevision }) {
+  const back = backTo(moduleId, from, fromView, testFile);
   const [source, setSource] = useState(null);
   const [file, setFile] = useState(null);
   const [generation, setGeneration] = useState(0);
