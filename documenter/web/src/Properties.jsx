@@ -202,7 +202,7 @@ function Spec({ spec, module, model, onSelect }) {
     <div className="spec-card">
       <a className="spec-open" href={routes.code(module, { file: spec.path, from: here.get("focus") ?? element, view: here.get("view") })}>
         <code>{spec.path.split("/").pop()}</code>
-        {model && <span className="badge">{spec.participants.length > 0 ? "protocol" : "machine"}</span>}
+        {model && <span className="badge">{spec.participants.length > 0 ? "protocol" : machineKind(spec.machine).toLowerCase()}</span>}
         {spec.summary && <span className="spec-summary">{spec.summary}</span>}
       </a>
       {spec.participants.length > 0 && <Participants spec={spec} onSelect={onSelect} />}
@@ -300,6 +300,14 @@ function ModuleProperties({ module, workspace, notes }) {
 
 const KINDS = { machine: "State machine", protocol: "Protocol", computation: "Computation (Lean oracle)" };
 
+// What a machine's model is, as its sidebar heads it: one with states is a
+// state machine; one owning machines but with no states of its own, a
+// container; one holding only variables, data.
+function machineKind(machine) {
+  if (!machine || machine.states.length > 0) return "State machine";
+  return machine.children.length > 0 ? "Container" : "Data";
+}
+
 // A machine's states, the machine it is inside, and the machines it contains,
 // each opening its state diagram.
 function MachineStructure({ path, workspace, onOpenMachine }) {
@@ -340,7 +348,7 @@ function MachineProperties({ path, workspace, onSelect, onOpenMachine, onShow })
   return (
     <>
       <header className="properties-heading">
-        <div className="eyebrow">State machine</div>
+        <div className="eyebrow">{machineKind(spec.machine)}</div>
         <h2>{machineName(path)}</h2>
       </header>
       {onShow && <button type="button" onClick={() => onShow(path, "closed")}>Show as a box</button>}
@@ -369,11 +377,13 @@ function MachineData({ machine }) {
         <Section title="Data">
           <ul className="plain-list transition-list">
             {data.map((variable) => {
-              const setters = [...new Set((machine.updates ?? []).filter((update) => update.variable === variable.name).map((update) => update.action))];
+              const updates = (machine.updates ?? []).filter((update) => update.variable === variable.name);
               return (
                 <li key={variable.name}>
                   <code>{variable.name}: {variable.kind}</code>
-                  {setters.length > 0 && <div className="chain">set by {setters.map((action, index) => <span key={action}>{index > 0 && ", "}<code>{action}</code></span>)}</div>}
+                  {updates.map((update) => (
+                    <div key={update.action} className="chain"><code>{update.action}</code>: <code>{update.variable}' = {update.value}</code></div>
+                  ))}
                 </li>
               );
             })}
@@ -614,7 +624,7 @@ function BehaviourProperties({ element, workspace, elements, onSelect, onSelectE
   return (
     <>
       <header className="properties-heading">
-        <div className="eyebrow">{KINDS[element.kind]}</div>
+        <div className="eyebrow">{element.kind === "machine" ? machineKind(spec?.machine) : KINDS[element.kind]}</div>
         <h2>{element.label.split("\n")[0]}</h2>
       </header>
       <Section title="Beside">
