@@ -395,7 +395,7 @@ function diagram(specs, path, machine, opened, deepest) {
   for (const { from, to, event } of machine.transitions) {
     if (forks.has(`${from} -> ${to} / ${event}`)) continue;
     const key = `${from} -> ${to}`;
-    if (!edges.has(key)) edges.set(key, { data: { id: key, source: id(from), target: id(to), events: [], transition: true } });
+    if (!edges.has(key)) edges.set(key, { data: { id: key, item: key, source: id(from), target: id(to), events: [], transition: true, machine: path } });
     // An event with several guards between the same two states is one line.
     const { events } = edges.get(key).data;
     if (!events.includes(event)) events.push(event);
@@ -403,14 +403,17 @@ function diagram(specs, path, machine, opened, deepest) {
   const arrows = [...edges.values()].map(({ data }) => ({ data: { ...data, label: data.events.join("\n") } }));
   const fork = (forkId, source, label, targets) => [
     { data: { id: forkId, kind: "fork", parent: ownParent } },
-    { data: { id: `${source} -> ${forkId}`, source, target: forkId, transition: true, label } },
+    { data: { id: `${source} -> ${forkId}`, ...(label && { item: `${source} -> ${forkId}`, events: [label], machine: path }), source, target: forkId, transition: true, label } },
     ...targets.map((target) => ({ data: { id: `${forkId} -> ${target}`, source: forkId, target, transition: true, label: "" } })),
   ];
   // Entering a machine inside a state enters the state too, as in UML, so
   // the state needs no arrow of its own then.
   for (const [key, { from, to, event, children, inside: within }] of forks) {
     const targets = (within ? children : [id(to), ...children]).flatMap((target) => (target.startsWith("region:") ? initials([...elements, ...inside], target) : [target]));
-    if (targets.length === 1) arrows.push({ data: { id: `${id(from)} -> ${targets[0]} / ${event}`, source: id(from), target: targets[0], transition: true, events: [event], label: event } });
+    if (targets.length === 1) {
+      const arrow = `${id(from)} -> ${targets[0]} / ${event}`;
+      arrows.push({ data: { id: arrow, item: arrow, source: id(from), target: targets[0], transition: true, events: [event], label: event, machine: path } });
+    }
     else arrows.push(...fork(`fork:${key}`, id(from), event, targets));
   }
   // One start dot for the diagram: into the initial state, and, through a
@@ -481,9 +484,8 @@ function region(specs, child, parent, causes, order, opened, depth, deepest) {
   const id = (state) => `${child.path}#${state}`;
   const elements = [
     { data: { id: regionId, item: regionId, kind: "region", label: stem(child.path), path: child.path, parent, fileBacked: true } },
-    // Its states select its region: their own details are in its diagram.
     ...machine.states.map((state) => ({
-      data: { id: id(state), item: regionId, kind: "state", label: state, parent: regionId, fileBacked: true, ...(state === machine.initial && { initial: true }) },
+      data: { id: id(state), item: id(state), kind: "state", label: state, machine: child.path, parent: regionId, fileBacked: true, ...(state === machine.initial && { initial: true }) },
     })),
   ];
   // Each arrow's label: the events causing it, each set once, with the
@@ -493,13 +495,16 @@ function region(specs, child, parent, causes, order, opened, depth, deepest) {
     const events = [...new Set(own(event))].sort((a, b) => order.indexOf(a) - order.indexOf(b));
     if (events.length === 0) continue;
     const key = `${regionId} ${from} -> ${to}`;
-    if (!edges.has(key)) edges.set(key, { data: { id: key, source: id(from), target: id(to), events: [], transition: true }, causes: new Map() });
+    if (!edges.has(key)) edges.set(key, { data: { id: key, item: key, source: id(from), target: id(to), events: [], effects: {}, transition: true, machine: child.path }, causes: new Map() });
     const edge = edges.get(key);
     const cause = events.join("\n");
     if (!edge.causes.has(cause)) edge.causes.set(cause, { events, actions: [] });
     const { actions } = edge.causes.get(cause);
     if (!actions.includes(event)) actions.push(event);
-    for (const name of events) if (!edge.data.events.includes(name)) edge.data.events.push(name);
+    for (const name of events) {
+      if (!edge.data.events.includes(name)) edge.data.events.push(name);
+      edge.data.effects[name] = [...new Set([...(edge.data.effects[name] ?? []), event])];
+    }
   }
   const label = (cause, { events, actions }) => (events.length === 1 && actions.length === 1 && events[0] === actions[0]
     ? cause

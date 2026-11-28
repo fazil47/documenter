@@ -369,6 +369,10 @@ function graphStyle() {
       style: { opacity: 1, "background-opacity": 0.2, "border-opacity": 0.2 },
     },
     {
+      selector: "edge.focus",
+      style: { "line-color": "#d9480f", "target-arrow-color": "#d9480f", width: 2.6, color: "#d9480f", "font-weight": 700 },
+    },
+    {
       selector: "node.focus",
       style: {
         "border-color": color("--accent"),
@@ -500,15 +504,19 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
       style: graphStyle(),
       layout: { name: "preset" },
     });
-    graph.on("tap", "node[item]", (event) => focusOn(event.target.data("item")));
+    // A click selects what is under it, not the boxes around it as well.
+    graph.on("tap", "node[item]", (event) => {
+      event.stopPropagation();
+      focusOn(event.target.data("item"));
+    });
+    graph.on("tap", "edge[item]", (event) => {
+      event.stopPropagation();
+      const events = event.target.data("events") ?? [];
+      // An arrow taken by one event shows that event; by several, the arrow.
+      focusOn(events.length === 1 ? `action:${events[0]}` : event.target.data("item"));
+    });
     // Double-clicking a machine drills into its state diagram.
     graph.on("dbltap", "node[kind = 'machine'], node[kind = 'region'][path]", (event) => showView(viewOf(event.target.data("path"))));
-    // An event moves every region it appears in, in the same step.
-    graph.on("mouseover", "edge[events]", (event) => {
-      const events = event.target.data("events");
-      graph.edges("[events]").filter((edge) => edge.data("events").some((name) => events.includes(name))).addClass("lit");
-    });
-    graph.on("mouseout", "edge[events]", () => graph.edges().removeClass("lit"));
     // A crate's or package's box focuses it as a whole.
     graph.on("tap", "node[box][language]", (event) => focusOn(event.target.id()));
     graph.on("tap", (event) => {
@@ -615,12 +623,22 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
     containerRef.current.style.visibility = "";
     // Shows the box labels, which stay hidden until now (see the render handler).
     graph.emit("render");
+    // A selected event lights every arrow it takes, in every region: it moves
+    // them all in one step.
+    graph.edges().removeClass("lit");
+    if (focused?.startsWith("action:")) {
+      const name = focused.slice("action:".length);
+      graph.edges("[events]").filter((edge) => edge.data("events").includes(name)).addClass("lit");
+    }
     const node = focused ? graph.getElementById(focused) : graph.collection();
     // A box keeps its modules, and what they depend on.
     const own = node.union(node.descendants());
     // In the Behaviour view, also what is inside it, such as the machines a
     // state holds, or a region's states, with the arrows between them.
-    const kept = view !== "modules" ? node.closedNeighborhood().union(node.descendants()).union(node.descendants().connectedEdges()) : own.union(own.successors());
+    const kept = view === "modules" ? own.union(own.successors())
+      // A selected arrow keeps the states at its ends.
+      : node.isEdge?.() ? node.union(node.connectedNodes())
+        : node.closedNeighborhood().union(node.descendants()).union(node.descendants().connectedEdges());
     graph.batch(() => {
       clearFocus(graph);
       if (node.empty()) return;
@@ -728,6 +746,7 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
             moduleId={view === "modules" && !group ? focus : null}
             group={group}
             element={view !== "modules" ? elements.find((element) => element.data.id === focus)?.data : null}
+            action={focus?.startsWith("action:") ? focus.slice("action:".length) : null}
             workspace={workspace}
             notes={notes}
             elements={elements}

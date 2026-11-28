@@ -358,14 +358,15 @@ function MachineProperties({ path, workspace, onSelect, onOpenMachine, onShow })
 // machine in it, those that take it elsewhere, and those that bring it here,
 // each with its guard, the model's own condition for that way, and each other
 // state focusing it.
-function StateProperties({ path, state, workspace, onSelectElement }) {
+// `idOf` names a state of the machine as the diagram does, to select it.
+function StateProperties({ path, state, workspace, onSelectElement, idOf = (target) => `state:${target}` }) {
   const machine = machineSpecs(workspace).get(path)?.spec.machine;
   if (!machine) return null;
   const stays = machine.transitions.filter((transition) => transition.from === state && transition.to === state);
   const leaves = machine.transitions.filter((transition) => transition.from === state && transition.to !== state);
   const enters = machine.transitions.filter((transition) => transition.to === state && transition.from !== state);
   const go = (target) => (
-    <a href={routes.graph({ view: `machine:${path}`, focus: `state:${target}` })} onClick={(event) => { event.preventDefault(); onSelectElement(`state:${target}`); }}>
+    <a href={routes.graph({ view: `machine:${path}`, focus: idOf(target) })} onClick={(event) => { event.preventDefault(); onSelectElement(idOf(target)); }}>
       {target}
     </a>
   );
@@ -390,6 +391,84 @@ function StateProperties({ path, state, workspace, onSelectElement }) {
       <Section title="Stays on">{list(stays, (transition) => <code>{transition.event}</code>)}</Section>
       <Section title="Leaves on">{list(leaves, (transition) => <><code>{transition.event}</code> → {go(transition.to)}</>)}</Section>
       <Section title="Entered by">{list(enters, (transition) => <>{go(transition.from)} → <code>{transition.event}</code></>)}</Section>
+    </>
+  );
+}
+
+// An arrow of a state diagram taken by several events: each, with what it ends
+// up as in the arrow's machine, to select.
+function TransitionProperties({ element, elements, onSelectElement }) {
+  const label = (nodeId) => elements.find((other) => other.data.id === nodeId)?.data.label ?? nodeId;
+  return (
+    <>
+      <header className="properties-heading">
+        <div className="eyebrow">Transition of {machineName(element.machine)}</div>
+        <h2>{label(element.source)} → {label(element.target)}</h2>
+      </header>
+      <Section title="Taken on">
+        <ul className="plain-list transition-list">
+          {element.events.map((name) => (
+            <li key={name}>
+              <a href={`#${name}`} onClick={(event) => { event.preventDefault(); onSelectElement(`action:${name}`); }}><code>{name}</code></a>
+              {(element.effects?.[name] ?? []).filter((effect) => effect !== name).map((effect) => <span key={effect}> / <code>{effect}</code></span>)}
+            </li>
+          ))}
+        </ul>
+      </Section>
+    </>
+  );
+}
+
+// An event of the diagram's machine: the arrows it takes, in every region it
+// moves in one step, each with what it ends up as there and its guard.
+function EventProperties({ name, machine, elements, workspace, onSelectElement }) {
+  const specs = machineSpecs(workspace);
+  const node = (nodeId) => elements.find((other) => other.data.id === nodeId)?.data;
+  const arrows = elements.filter((element) => element.data.events?.includes(name)).map((element) => element.data);
+  const machines = [...new Set(arrows.map((arrow) => arrow.machine))];
+  const state = (nodeId) => {
+    const target = node(nodeId);
+    if (!target) return null;
+    // A fork bar leads into all it starts together.
+    if (target.kind === "fork") {
+      const into = elements.filter((other) => other.data.source === nodeId).map((other) => other.data.target);
+      return into.map((inner, index) => <span key={inner}>{index > 0 && ", "}{state(inner)}</span>);
+    }
+    return target.kind === "state"
+      ? <a href={`#${target.label}`} onClick={(event) => { event.preventDefault(); onSelectElement(target.id); }}>{target.label}</a>
+      : <span>{target.label?.split("\n")[0]}</span>;
+  };
+  return (
+    <>
+      <header className="properties-heading">
+        <div className="eyebrow">Event of {machineName(machine)}</div>
+        <h2>{name}</h2>
+      </header>
+      {machines.map((path) => {
+        const own = arrows.filter((arrow) => arrow.machine === path);
+        const transitions = specs.get(path)?.spec.machine?.transitions ?? [];
+        return (
+          <Section key={path} title={`Moves ${machineName(path)}`}>
+            <ul className="plain-list transition-list">
+              {own.map((arrow) => {
+                const effects = (arrow.effects?.[name] ?? [name]);
+                const from = node(arrow.source)?.label;
+                const to = node(arrow.target)?.label;
+                const guards = transitions
+                  .filter((transition) => effects.includes(transition.event) && transition.from === from && transition.to === to && transition.guard)
+                  .map((transition) => transition.guard);
+                return (
+                  <li key={arrow.id}>
+                    {state(arrow.source)} → {state(arrow.target)}
+                    {effects.filter((effect) => effect !== name).length > 0 && <> / <code>{effects.join(", ")}</code></>}
+                    {guards.map((guard) => <code key={guard} className="guard">[{guard}]</code>)}
+                  </li>
+                );
+              })}
+            </ul>
+          </Section>
+        );
+      })}
     </>
   );
 }
@@ -454,17 +533,23 @@ function BehaviourProperties({ element, workspace, elements, onSelect, onSelectE
 // (`group`, by name), or an element of the behaviour map (`element`).
 // `onSelect(id)` shows a module, `onSelectElement(id)` an element of the
 // behaviour map.
-export default function Properties({ machine, onOpenMachine, onShow, whole, folder, moduleId, group, element, workspace, notes, elements, onSelect, onSelectElement, onClose }) {
+export default function Properties({ machine, action, onOpenMachine, onShow, whole, folder, moduleId, group, element, workspace, notes, elements, onSelect, onSelectElement, onClose }) {
   // A participant of the behaviour map is a module, shown as one.
   const id = element ? (element.kind === "participant" ? element.id : null) : moduleId;
   const module = workspace.modules.find((candidate) => candidate.id === id);
   // In a state diagram, its machine, whichever state is focused.
   const diagram = machine && !whole;
-  if (!diagram && !whole && !module && !group && !element) return null;
+  if (!diagram && !whole && !module && !group && !element && !action) return null;
   return (
     <aside className="properties" aria-label="Properties">
       <button className="properties-close" type="button" aria-label="Close" onClick={onClose}>×</button>
-      {diagram && element?.kind === "state"
+      {diagram && action
+        ? <EventProperties key={action} name={action} machine={machine} elements={elements} workspace={workspace} onSelectElement={onSelectElement} />
+        : diagram && element?.transition
+        ? <TransitionProperties element={element} elements={elements} onSelectElement={onSelectElement} />
+        : diagram && element?.kind === "state" && element.machine
+        ? <StateProperties path={element.machine} state={element.label} workspace={workspace} onSelectElement={onSelectElement} idOf={(target) => `${element.machine}#${target}`} />
+        : diagram && element?.kind === "state"
         ? <StateProperties path={machine} state={element.label} workspace={workspace} onSelectElement={onSelectElement} />
         : diagram && element?.kind === "region" && element.path
         ? <MachineProperties key={element.path} path={element.path} workspace={workspace} onSelect={onSelect} onOpenMachine={onOpenMachine} onShow={onShow} />
