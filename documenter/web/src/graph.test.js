@@ -361,6 +361,32 @@ describe("state machines", () => {
     ]);
   });
 
+  it("draws a machine that starts with its owner as a region, moved by the owner's events", () => {
+    const frame = machine(["Idle", "Acquired"], "Idle", [{ from: "Idle", to: "Acquired", event: "acquire" }], [{
+      path: "app/quint/binding.qnt", state: null, created_by: [],
+      triggers: { bind: ["acquire"], create: ["create"], keep: ["render"] },
+    }]);
+    const binding = machine(["Unbound", "Bound"], "Unbound", [
+      { from: "Unbound", to: "Bound", event: "bind" },
+      { from: "Bound", to: "Unbound", event: "create" },
+      { from: "Bound", to: "Bound", event: "unused" },
+    ]);
+    const living = { ...workspace, modules: [{ ...workspace.modules[0], state_models: [spec("app/quint/frame.qnt", frame), spec("app/quint/binding.qnt", binding)] }] };
+    const elements = machineElements(living, "app/quint/frame.qnt");
+    const data = (elementId) => elements.find((element) => element.data.id === elementId)?.data;
+    expect(data("region:app/quint/frame.qnt")).toMatchObject({ kind: "region", label: "frame" });
+    expect(data("state:Idle").parent).toBe("region:app/quint/frame.qnt");
+    expect(data("region:app/quint/binding.qnt")).toMatchObject({ kind: "region", label: "binding", path: "app/quint/binding.qnt" });
+    expect(data("machine:app/quint/binding.qnt")).toBeUndefined();
+    expect(data("app/quint/binding.qnt#Bound").parent).toBe("region:app/quint/binding.qnt");
+    const arrows = elements.filter((element) => element.data.transition).map((element) => [element.data.source, element.data.target, element.data.label, element.data.events]);
+    expect(arrows).toEqual([
+      ["state:Idle", "state:Acquired", "acquire", ["acquire"]],
+      ["app/quint/binding.qnt#Unbound", "app/quint/binding.qnt#Bound", "acquire\n/ bind", ["acquire"]],
+      ["app/quint/binding.qnt#Bound", "app/quint/binding.qnt#Unbound", "create", ["create"]],
+    ]);
+  });
+
   it("draws a machine's states, its initial state, and one arrow per pair of states", () => {
     const elements = machineElements(workspace, "app/quint/event_loop.qnt");
     expect(elements.filter((element) => element.data.kind === "state").map((element) => [element.data.label, Boolean(element.data.initial)]))

@@ -28,6 +28,9 @@ pub(super) struct Model {
     pub(super) actions: BTreeSet<String>,
     /// The `name::action` references to imported modules, as `(name, action)`.
     pub(super) calls: BTreeSet<(String, String)>,
+    /// The actions each action calls: its own module's by name, and imported
+    /// ones as `name::action`.
+    pub(super) invokes: BTreeMap<String, BTreeSet<String>>,
     pub(super) uses: Vec<Use>,
 }
 
@@ -95,6 +98,21 @@ pub(super) fn read(source: &str) -> Model {
             }
             _ => {}
         }
+    }
+    for (name, body) in &actions {
+        let mut invoked: BTreeSet<String> = qualified_names(body)
+            .into_iter()
+            .map(|(module, member)| format!("{module}::{member}"))
+            .collect();
+        let local = words(body);
+        invoked.extend(
+            actions
+                .iter()
+                .map(|(other, _)| other)
+                .filter(|other| *other != name && local.contains(&other.as_str()))
+                .cloned(),
+        );
+        model.invokes.insert(name.clone(), invoked);
     }
     model.calls = qualified_names(&text)
         .into_iter()

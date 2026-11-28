@@ -56,7 +56,14 @@ const machineLayout = {
     "elk.spacing.nodeNode": "64",
     "elk.layered.spacing.nodeNodeBetweenLayers": "140",
     "elk.edgeRouting": "POLYLINE",
+    // States flow from the start dot: arrows leading back to where a run
+    // has been are the ones turned around.
+    "elk.layered.cycleBreaking.strategy": "DEPTH_FIRST",
   },
+  // Regions lay out their states as roomily as the diagram itself.
+  nodeLayoutOptions: (node) => (node.data("kind") === "region"
+    ? { "elk.padding": "[top=60,left=40,bottom=40,right=40]", "elk.spacing.nodeNode": "64", "elk.layered.spacing.nodeNodeBetweenLayers": "140", "elk.layered.cycleBreaking.strategy": "DEPTH_FIRST" }
+    : layoutOptions.nodeLayoutOptions(node)),
 };
 
 // The machine a view shows its state diagram of (`machine:<path>`), or null.
@@ -253,6 +260,11 @@ function graphStyle() {
       style: { "border-width": 3 },
     },
     {
+      // A parallel region of a state diagram: a machine running beside the others.
+      selector: "node[kind = 'region']",
+      style: { shape: "round-rectangle", "border-width": 1.5, "border-style": "dashed", "border-color": color("--text-faint"), "background-opacity": 0, "text-valign": "top", "text-halign": "center", "text-margin-y": -6, padding: "28px", "font-family": "IBM Plex Mono, ui-monospace, monospace" },
+    },
+    {
       // Where a transition starts several machines together, as UML's fork.
       selector: "node[kind = 'fork']",
       style: { shape: "rectangle", width: 5, height: 28, "background-color": color("--text"), "border-width": 0, label: "" },
@@ -317,6 +329,11 @@ function graphStyle() {
         "text-background-padding": "2px",
         opacity: 0.9,
       },
+    },
+    // Hovering a transition lights every transition its events take, in every region.
+    {
+      selector: "edge.lit",
+      style: { "line-color": "#d9480f", "target-arrow-color": "#d9480f", width: 2.6, color: "#d9480f", "font-weight": 700, opacity: 1 },
     },
     // Focus mode: what the focused node does not depend on fades.
     {
@@ -449,7 +466,13 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
     });
     graph.on("tap", "node[item]", (event) => focusOn(event.target.data("item")));
     // Double-clicking a machine drills into its state diagram.
-    graph.on("dbltap", "node[kind = 'machine']", (event) => showView(`machine:${event.target.data("path")}`));
+    graph.on("dbltap", "node[kind = 'machine'], node[kind = 'region'][path]", (event) => showView(`machine:${event.target.data("path")}`));
+    // An event moves every region it appears in, in the same step.
+    graph.on("mouseover", "edge[events]", (event) => {
+      const events = event.target.data("events");
+      graph.edges("[events]").filter((edge) => edge.data("events").some((name) => events.includes(name))).addClass("lit");
+    });
+    graph.on("mouseout", "edge[events]", () => graph.edges().removeClass("lit"));
     // A crate's or package's box focuses it as a whole.
     graph.on("tap", "node[box][language]", (event) => focusOn(event.target.id()));
     graph.on("tap", (event) => {

@@ -243,7 +243,9 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
         if !spec.participants.is_empty() {
             continue;
         }
-        let children = owned_children(model, imports, |path| read.contains_key(path));
+        let children = owned_children(model, imports, |path| {
+            read.get(path).map(|(model, _)| model)
+        });
         // A model with no states that owns nothing is no machine: a checking
         // harness that composes the others, say.
         if model.states.is_empty() && children.is_empty() {
@@ -269,25 +271,64 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
 
 /// The machines `model` owns (see `Child`): those it creates, by calling
 /// their `create`, each in the state its creating transitions enter.
-fn owned_children(
+fn owned_children<'a>(
     model: &machine::Model,
     imports: &[(String, String)],
-    known: impl Fn(&str) -> bool,
+    read: impl Fn(&str) -> Option<&'a machine::Model>,
 ) -> Vec<Child> {
     imports
         .iter()
-        .filter(|(alias, path)| {
-            known(path) && model.calls.contains(&(alias.clone(), "create".to_owned()))
-        })
-        .map(|(alias, path)| {
+        .filter(|(alias, _)| model.calls.contains(&(alias.clone(), "create".to_owned())))
+        .filter_map(|(alias, path)| {
+            let child = read(path)?;
             let created_by = creations(model, alias);
-            Child {
+            Some(Child {
                 path: path.clone(),
                 state: home(&created_by),
                 created_by: created_by.unwrap_or_default(),
-            }
+                triggers: triggers(model, alias, child),
+            })
         })
         .collect()
+}
+
+/// For each action of `child`, imported as `alias`, the actions of `model`
+/// that call it in the same step: directly, or through actions of either
+/// module calling others of their own.
+fn triggers(
+    model: &machine::Model,
+    alias: &str,
+    child: &machine::Model,
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    let reach = |model: &machine::Model, action: &str| {
+        let mut seen = BTreeSet::from([action.to_owned()]);
+        let mut queue = vec![action.to_owned()];
+        while let Some(next) = queue.pop() {
+            for invoked in model.invokes.get(&next).into_iter().flatten() {
+                if !invoked.contains("::") && seen.insert(invoked.clone()) {
+                    queue.push(invoked.clone());
+                }
+            }
+        }
+        seen
+    };
+    let prefix = format!("{alias}::");
+    let mut triggers = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for action in model.invokes.keys() {
+        if matches!(action.as_str(), "init" | "keep" | "step") {
+            continue;
+        }
+        let called = reach(model, action)
+            .iter()
+            .flat_map(|own| model.invokes.get(own).into_iter().flatten())
+            .filter_map(|invoked| invoked.strip_prefix(&prefix))
+            .flat_map(|member| reach(child, member))
+            .collect::<BTreeSet<_>>();
+        for member in called {
+            triggers.entry(member).or_default().push(action.clone());
+        }
+    }
+    triggers
 }
 
 /// The transitions of `model` that create the machine it imports as `alias`.
@@ -408,8 +449,15 @@ mod tests {
         // Only creating makes an owner: using a door is not owning it.
         let visitor = house("  action knock = all { houseState' = houseState, door::swing }");
         let imports = [("door".to_owned(), "src/quint/door.qnt".to_owned())];
-        assert!(owned_children(&visitor, &imports, |_| true).is_empty());
-        assert_eq!(owned_children(&lived, &imports, |_| true).len(), 1);
+        let door = machine::read(
+            "module door {\n  type DoorState = Shut | Open\n  var doorState: DoorState\n  action init = doorState' = Shut\n  action create = doorState' = Shut\n  action open = all { doorState == Shut, doorState' = Open }\n  action swing = any { open, create }\n}\n",
+        );
+        assert!(owned_children(&visitor, &imports, |_| Some(&door)).is_empty());
+        let owned = owned_children(&lived, &imports, |_| Some(&door));
+        assert_eq!(owned.len(), 1);
+        // Knocking calls the door's swing, which opens it: knock moves the door.
+        assert_eq!(owned[0].triggers["open"], ["knock"]);
+        assert_eq!(owned[0].triggers["create"], ["knock", "moveIn"]);
     }
 
     #[test]

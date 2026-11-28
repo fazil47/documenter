@@ -320,7 +320,16 @@ it owns as double-bordered boxes inside the state they live in, or beside the
 states. Each owned machine has an arrow into it from where it starts: the
 transition creating it, or the start dot when the owner's own `create` does,
 through a fork bar, as in UML, when it starts together with a state or other
-machines. Double-clicking one opens its own
+machines. A machine that starts with its owner and lives through all the
+owner's states runs beside it, so it is drawn open, as a statechart's
+parallel region: the owner's states in one dashed region and each such
+machine's in another, side by side. Quint has no events, only actions, and an
+action calling a machine's action in its `all { … }` moves both in one step,
+the way statecharts broadcast an event; so a region's transitions are
+labelled with the owner's actions that cause them, then, after a `/`, the
+machine's own action where its name differs (`acquireSuccess / createBindGroup`).
+Hovering a transition lights every transition its events take, in every
+region. Double-clicking a region opens that machine's own diagram. Double-clicking one opens its own
 diagram the same way, and the breadcrumb leads back up. With several outermost
 machines, the view maps them as boxes, each machine inside the one containing
 it, with no uses lines between machines nested together; double-clicking one,

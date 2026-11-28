@@ -2,6 +2,7 @@
 //! each module exposes, tests, and is specified by. The walk in `rust` and the
 //! search in `specs` build them; `Workspace` answers questions about them.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::Serialize;
@@ -154,6 +155,9 @@ pub(crate) struct Child {
     /// The owner's transitions that create it; empty when the owner's own
     /// `create` does, so it starts with the owner.
     pub(super) created_by: Vec<Creation>,
+    /// For each of its own actions, the owner's actions that call it, in the
+    /// same step: the events that move it, as statecharts broadcast them.
+    pub(super) triggers: BTreeMap<String, Vec<String>>,
 }
 
 /// `event` takes the owner from state `from` to state `to`, creating a child.
