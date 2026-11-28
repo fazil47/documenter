@@ -248,9 +248,9 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
         let children = owned_children(model, imports, |path| {
             read.get(path).map(|(model, _)| model)
         });
-        // A model with no states that owns nothing is no machine: a checking
-        // harness that composes the others, say.
-        if model.states.is_empty() && children.is_empty() {
+        // A model with no states, data or machines of its own is no machine:
+        // a checking harness that composes the others, say.
+        if model.states.is_empty() && children.is_empty() && model.data.is_empty() {
             continue;
         }
         spec.machine = Some(Machine {
@@ -507,7 +507,9 @@ mod tests {
             }]
         );
         // Created by the house's own constructor: the door belongs to the whole house.
-        let built = house("  action create = all { houseState' = Empty, door::create }");
+        let built = house(
+            "  action create = all { houseState' = Empty, door::create }\n  action moveIn = all { houseState == Empty, houseState' = Lived }",
+        );
         assert_eq!(home_of(&built), None);
         assert_eq!(creations(&built, "door"), None);
         // Only creating makes an owner: using a door is not owning it.

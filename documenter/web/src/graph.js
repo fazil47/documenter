@@ -499,7 +499,8 @@ function region(specs, child, parent, causes, order, opened, depth, deepest) {
   const machine = specs.get(child.path).spec.machine;
   const stateful = machine.states.length > 0;
   const open = opened[child.path] ? opened[child.path] === "open" : beside(child) && (!stateful || depth < deepest);
-  if (!open) return [box(specs, child.path, parent)];
+  // A machine holding only data, no states or machines, has nothing to open.
+  if (!open || (!stateful && machine.children.length === 0)) return [box(specs, child.path, parent)];
   // What causes an action of this machine: the diagram's events, each with
   // the chain of actions from it down to this one.
   const own = (action) => (child.triggers[action] ?? []).flatMap((caller) => causes(caller)

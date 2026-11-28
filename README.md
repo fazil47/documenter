@@ -294,7 +294,9 @@ protocol to every module that takes part in it.
 
 A Quint state machine that follows the statechart conventions also gets a state
 diagram. Its states are the variants of a sum type (an enum, whose variants may
-carry data, as in `Locked(int)`), held in a variable of that type, best named
+carry data, as in `Locked(int)`), held in a variable of that type that its
+actions both guard on and change (an enum only read, such as a setting, or
+only written, such as the last answer received, is data), best named
 for its machine (`<machine>State`), since Quint shares variable names across
 imports; each action is an event that guards on `state == From`, directly or
 through the module's `val`s, and sets `state' = To`, leaves it unchanged

@@ -137,10 +137,21 @@ pub(super) fn read(source: &str) -> Model {
             .map(one_line)
             .collect();
     }
-    // Its control state: each variable of an enum type, its own set of states.
+    // Its control state: each variable of an enum type that its actions both
+    // guard on and change, a set of states of its own. An enum only read is
+    // configuration, and one only written a record or status: both data.
     let control = vars
         .iter()
         .filter_map(|(var, type_name)| Some((var.clone(), types.get(type_name)?.clone())))
+        .filter(|(var, states)| {
+            let machine = Machine {
+                var: var.clone(),
+                states: states.clone(),
+                vals: vals.clone(),
+                params: params.clone(),
+            };
+            controls(&machine, &actions)
+        })
         .collect::<Vec<_>>();
     model.data = vars
         .iter()
@@ -174,6 +185,25 @@ pub(super) fn read(source: &str) -> Model {
         model.regions.push((var, machine.states, initial));
     }
     model
+}
+
+/// Whether `machine`'s variable is control state: some action other than
+/// `init` guards on it, and some moves it from one state to another.
+fn controls(machine: &Machine, actions: &[(String, String)]) -> bool {
+    let acting = || actions.iter().filter(|(name, _)| name != "init");
+    let guarded = acting().any(|(_, body)| {
+        machine
+            .branches(body)
+            .iter()
+            .any(|branch| branch.from.is_some())
+    });
+    let moved = acting().any(|(_, body)| {
+        machine
+            .transitions(body)
+            .iter()
+            .any(|(from, to, _)| from != to)
+    });
+    guarded && moved
 }
 
 /// Reads the states `machine`'s variable takes into `model`: the transitions
@@ -892,7 +922,7 @@ module door {
         let model = read(
             "module renderer {\n  type RendererState = Idle | Busy\n  var rendererState: RendererState\n  var cameras: Set[int]\n  \
              action init = all { rendererState' = Idle, cameras' = Set() }\n  \
-             action sync(seen: Set[int]): bool = all { rendererState' = Busy, cameras' = cameras.union(seen) }\n  \
+             action sync(seen: Set[int]): bool = all { rendererState == Idle, rendererState' = Busy, cameras' = cameras.union(seen) }\n  \
              action keep = all { rendererState' = rendererState, cameras' = cameras }\n  \
              val invariant = and {\n    cameras.size() < 10,\n    rendererState == Idle or cameras != Set(),\n  }\n}\n",
         );
@@ -925,7 +955,8 @@ module door {
              var size: Size\n  var focus: Focus\n  var width: int\n  \
              action init = all { size' = Normal, focus' = Unfocused, width' = 1 }\n  \
              action minimise = all { size == Normal, size' = Minimised, focus' = focus, width' = 0 }\n  \
-             action click = all { focus' = Focused, size' = size, width' = width }\n}\n",
+             action click = all { focus == Unfocused, focus' = Focused, size' = size, width' = width }\n  \
+             action blur = all { focus == Focused, focus' = Unfocused, size' = size, width' = width }\n}\n",
         );
         assert_eq!(
             model.regions,
@@ -953,8 +984,29 @@ module door {
             transitions,
             [
                 "Normal -minimise-> Minimised",
-                "Focused -click-> Focused",
-                "Unfocused -click-> Focused"
+                "Unfocused -click-> Focused",
+                "Focused -blur-> Unfocused"
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_enums_only_read_or_only_written_as_data() {
+        let model = read(
+            "module gpu {\n  type GpuState = Ready | Lost\n  type Backend = Vulkan | Metal\n  type Answer = Ok | Timeout\n  \
+             var gpuState: GpuState\n  var backend: Backend\n  var lastAnswer: Answer\n  \
+             action init = all { gpuState' = Ready, backend' = Metal, lastAnswer' = Ok }\n  \
+             action acquire = all { gpuState == Ready, backend == Metal, gpuState' = Ready, backend' = backend, lastAnswer' = Ok }\n  \
+             action lose = all { gpuState == Ready, gpuState' = Lost, backend' = backend, lastAnswer' = Timeout }\n}\n",
+        );
+        // Guarded on and changed: control state. Only guarded on (configuration)
+        // or only written (a record of what happened): data.
+        assert_eq!(model.states, ["Ready", "Lost"]);
+        assert_eq!(
+            model.data,
+            [
+                ("backend".to_owned(), "Backend".to_owned()),
+                ("lastAnswer".to_owned(), "Answer".to_owned())
             ]
         );
     }
