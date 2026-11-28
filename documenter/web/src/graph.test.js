@@ -357,12 +357,13 @@ describe("state machines", () => {
       .filter((element) => element.data.source)
       .map((element) => [element.data.source, element.data.target, element.data.label ?? ""]);
     // The window lives in Running, so entering it enters Running: one arrow.
-    expect(arrows).toEqual([
+    expect(arrows).toHaveLength(4);
+    expect(arrows).toEqual(expect.arrayContaining([
       ["__start__", "fork:start", ""],
       ["fork:start", "state:Suspended", ""],
       ["fork:start", "machine:app/quint/clock.qnt", ""],
       ["state:Suspended", "machine:app/quint/window.qnt", "resumed"],
-    ]);
+    ]));
   });
 
   it("draws a machine that starts with its owner as a region, moved by the owner's events", () => {
@@ -383,7 +384,10 @@ describe("state machines", () => {
     expect(data("region:app/quint/binding.qnt")).toMatchObject({ kind: "region", label: "binding", path: "app/quint/binding.qnt" });
     expect(data("machine:app/quint/binding.qnt")).toBeUndefined();
     expect(data("app/quint/binding.qnt#Bound").parent).toBe("region:app/quint/binding.qnt");
-    const arrows = elements.filter((element) => element.data.transition).map((element) => [element.data.source, element.data.target, element.data.label, element.data.events]);
+    // One start dot, forking into the machine's initial state and the region's.
+    const starts = elements.filter((element) => element.data.source === "fork:start").map((element) => element.data.target);
+    expect(starts).toEqual(["state:Idle", "app/quint/binding.qnt#Unbound"]);
+    const arrows = elements.filter((element) => element.data.transition && !element.data.id.includes("fork:start")).map((element) => [element.data.source, element.data.target, element.data.label, element.data.events]);
     expect(arrows).toEqual([
       ["state:Idle", "state:Acquired", "acquire", ["acquire"]],
       ["app/quint/binding.qnt#Unbound", "app/quint/binding.qnt#Bound", "acquire\n/ bind", ["acquire"]],

@@ -338,8 +338,11 @@ actions, and an action calling a machine's action in its `all { … }` moves
 both in one step, the way statecharts broadcast an event; so a region's
 transitions are labelled with the diagram's own events that cause them,
 followed through every level between, then, after a `/`, the machine's own
-action where its name differs (`renderAcquired / createBindGroup`). Hovering
-a transition lights every transition its events take, in every region.
+action where its name differs (`renderAcquired / createBindGroup`). The
+diagram has one start dot: an arrow from it into the initial state, or, when
+regions start with the machine, a fork bar into the initial state of each.
+Hovering a transition lights every transition its events take, in every
+region.
 Regions open at most two machines with states deep, and the deepest close
 back into boxes while the diagram would show more than twelve states; a
 box's sidebar can **Show open here**, and a region's **Show as a box**,

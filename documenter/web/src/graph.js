@@ -353,8 +353,12 @@ function diagram(specs, path, machine, opened, deepest) {
   const elements = [{ data: { id: frame, item: frame, kind: "frame", label: `stm ${stem(path)}`, fileBacked: true } }];
   const regions = machine.children.filter((child) => beside(child) && specs.get(child.path)?.spec.machine);
   const inside = [];
+  // What starts with this machine beside its states: each region, or its box.
+  const besides = [];
   for (const child of regions) {
-    inside.push(...region(specs, child, frame, (action) => action, order, opened, machine.states.length > 0 ? 1 : 0, deepest));
+    const shownChild = region(specs, child, frame, (action) => action, order, opened, machine.states.length > 0 ? 1 : 0, deepest);
+    besides.push(shownChild[0].data.id);
+    inside.push(...shownChild);
   }
   // This machine's own states, in a region of their own beside the others.
   const opens = inside.some((element) => element.data.kind === "region");
@@ -404,16 +408,43 @@ function diagram(specs, path, machine, opened, deepest) {
   ];
   // Entering a machine inside a state enters the state too, as in UML, so
   // the state needs no arrow of its own then.
-  for (const [key, { from, to, event, children, inside }] of forks) {
-    const targets = inside ? children : [id(to), ...children];
+  for (const [key, { from, to, event, children, inside: within }] of forks) {
+    const targets = (within ? children : [id(to), ...children]).flatMap((target) => (target.startsWith("region:") ? initials([...elements, ...inside], target) : [target]));
     if (targets.length === 1) arrows.push({ data: { id: `${id(from)} -> ${targets[0]} / ${event}`, source: id(from), target: targets[0], transition: true, events: [event], label: event } });
     else arrows.push(...fork(`fork:${key}`, id(from), event, targets));
   }
-  const firsts = [...(machine.initial ? [id(machine.initial)] : []), ...starting];
-  const start = firsts.length === 0 ? [] : [{ data: { id: "__start__", kind: "start", parent: ownParent } }];
+  // One start dot for the diagram: into the initial state, and, through a
+  // fork bar, into everything starting with it, each region at its own
+  // initial state, as UML starts parallel regions together.
+  const all = [...elements, ...arrows, ...inside];
+  const entries = (target) => (target.startsWith("region:") ? initials(all, target) : [target]);
+  const firsts = [...(machine.initial ? [id(machine.initial)] : []), ...starting, ...besides].flatMap(entries);
+  const startParent = firsts.length > 1 ? frame : ownParent;
+  const start = firsts.length === 0 ? [] : [{ data: { id: "__start__", kind: "start", parent: startParent } }];
   if (firsts.length === 1) start.push({ data: { id: "__start__ -> initial", source: "__start__", target: firsts[0] } });
-  if (firsts.length > 1) start.push(...fork("fork:start", "__start__", "", firsts));
-  return [...elements, ...start, ...arrows, ...inside];
+  if (firsts.length > 1) {
+    start.push(
+      { data: { id: "fork:start", kind: "fork", parent: frame } },
+      { data: { id: "__start__ -> fork:start", source: "__start__", target: "fork:start", transition: true, label: "" } },
+      ...firsts.map((target) => ({ data: { id: `fork:start -> ${target}`, source: "fork:start", target, transition: true, label: "" } })),
+    );
+  }
+  return [...all, ...start];
+}
+
+// The states a region starts in: its machine's initial state and those of the
+// regions inside it, not counting what lives inside one of its states.
+function initials(elements, regionId) {
+  const parents = new Map(elements.filter((element) => element.data.parent).map((element) => [element.data.id, element.data.parent]));
+  const kinds = new Map(elements.map((element) => [element.data.id, element.data.kind]));
+  const within = (nodeId) => {
+    for (let parent = parents.get(nodeId); parent; parent = parents.get(parent)) {
+      if (parent === regionId) return true;
+      if (kinds.get(parent) === "state") return false;
+    }
+    return false;
+  };
+  return elements.filter((element) => element.data.initial && within(element.data.id)).map((element) => element.data.id);
 }
 
 // A machine to open, as a box: its name, and how many states it has.
@@ -450,15 +481,11 @@ function region(specs, child, parent, causes, order, opened, depth, deepest) {
   const id = (state) => `${child.path}#${state}`;
   const elements = [
     { data: { id: regionId, item: regionId, kind: "region", label: stem(child.path), path: child.path, parent, fileBacked: true } },
-    ...(machine.initial ? [{ data: { id: `${regionId} start`, kind: "start", parent: regionId } }] : []),
     // Its states select its region: their own details are in its diagram.
     ...machine.states.map((state) => ({
       data: { id: id(state), item: regionId, kind: "state", label: state, parent: regionId, fileBacked: true, ...(state === machine.initial && { initial: true }) },
     })),
   ];
-  if (machine.initial) {
-    elements.push({ data: { id: `${regionId} start -> initial`, source: `${regionId} start`, target: id(machine.initial) } });
-  }
   // Each arrow's label: the events causing it, each set once, with the
   // actions they end up as here. Guards are in the machine's own diagram.
   const edges = new Map();
