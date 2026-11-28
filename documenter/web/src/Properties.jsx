@@ -395,6 +395,21 @@ function StateProperties({ path, state, workspace, onSelectElement, idOf = (targ
   );
 }
 
+// What an event ends up as in the machine an arrow moves: the actions of that
+// machine it calls, after a slash, as the diagram labels them; several are
+// alternatives, of which the model picks one.
+function Effects({ name, effects = [] }) {
+  const others = effects.filter((effect) => effect !== name);
+  if (others.length === 0) return null;
+  return (
+    <>
+      {" / "}
+      {others.length > 1 && "one of "}
+      {others.map((effect, index) => <span key={effect}>{index > 0 && ", "}<code>{effect}</code></span>)}
+    </>
+  );
+}
+
 // An arrow of a state diagram taken by several events: each, with what it ends
 // up as in the arrow's machine, to select.
 function TransitionProperties({ element, elements, onSelectElement }) {
@@ -410,7 +425,7 @@ function TransitionProperties({ element, elements, onSelectElement }) {
           {element.events.map((name) => (
             <li key={name}>
               <a href={`#${name}`} onClick={(event) => { event.preventDefault(); onSelectElement(`action:${name}`); }}><code>{name}</code></a>
-              {(element.effects?.[name] ?? []).filter((effect) => effect !== name).map((effect) => <span key={effect}> / <code>{effect}</code></span>)}
+              <Effects name={name} effects={element.effects?.[name]} />
             </li>
           ))}
         </ul>
@@ -460,7 +475,7 @@ function EventProperties({ name, machine, elements, workspace, onSelectElement }
                 return (
                   <li key={arrow.id}>
                     {state(arrow.source)} → {state(arrow.target)}
-                    {effects.filter((effect) => effect !== name).length > 0 && <> / <code>{effects.join(", ")}</code></>}
+                    <Effects name={name} effects={effects} />
                     {guards.map((guard) => <code key={guard} className="guard">[{guard}]</code>)}
                   </li>
                 );
