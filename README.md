@@ -304,7 +304,9 @@ through the module's `val`s, and sets `state' = To`, leaves it unchanged
 A machine can have several such variables, each a set of states of its own,
 drawn as parallel regions inside the machine, each named after its variable;
 an action neither checking nor changing one of them is left out of its region.
-Its other variables are its extended state.
+Its other variables are its extended state. A machine holding only data, with no
+states or machines, is a plain box with a single border, which opens nothing;
+its own diagram shows its variables.
 
 Machines nest by ownership, as the code creates things. Each machine has a
 `create` action, its constructor, and the machine whose action calls

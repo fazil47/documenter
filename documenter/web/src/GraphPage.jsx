@@ -272,6 +272,11 @@ function graphStyle() {
       style: { "border-width": 3 },
     },
     {
+      // A machine holding only data: a plain box, nothing to open.
+      selector: "node[kind = 'data']",
+      style: { shape: "round-rectangle", "border-width": 1.5, "border-color": "#0f766e", "text-wrap": "wrap", "text-justification": "left", height: (node) => 22 + 16 * String(node.data("label")).split("\n").length },
+    },
+    {
       // The frame of a state diagram, standing for its machine, as UML's
       // “stm <name>”: its name on a tab above it.
       selector: "node[kind = 'frame']",

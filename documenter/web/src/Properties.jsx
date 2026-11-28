@@ -663,6 +663,8 @@ export default function Properties({ machine, action, onOpenMachine, onShow, who
         ? <StateProperties path={machine} state={element.label} workspace={workspace} onSelectElement={onSelectElement} />
         : diagram && element?.kind === "region" && element.path
         ? <MachineProperties key={element.path} path={element.path} workspace={workspace} onSelect={onSelect} onOpenMachine={onOpenMachine} onShow={onShow} />
+        : diagram && element?.kind === "data" && element.path
+        ? <MachineProperties key={element.path} path={element.path} workspace={workspace} onSelect={onSelect} onOpenMachine={onOpenMachine} />
         : diagram && element?.kind === "machine"
         ? <BehaviourProperties element={element} workspace={workspace} elements={elements} onSelect={onSelect} onSelectElement={onSelectElement} onOpenMachine={onOpenMachine} onShow={onShow} />
         : diagram

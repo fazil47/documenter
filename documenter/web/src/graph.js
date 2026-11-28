@@ -358,6 +358,9 @@ function stateSets(machine, prefix, parent) {
   };
 }
 
+// Whether a machine holds only data: no states, and no machines.
+const dataOnly = (machine) => Boolean(machine) && machine.states.length === 0 && machine.children.length === 0;
+
 // The diagram's own events cause themselves, with no actions between.
 const itself = (action) => [{ event: action, chain: [] }];
 
@@ -370,6 +373,11 @@ function diagram(specs, path, machine, opened, deepest) {
   const id = (state) => `state:${state}`;
   const order = [...new Set(machine.transitions.map((transition) => transition.event))];
   const elements = [{ data: { id: frame, item: frame, kind: "frame", label: `stm ${stem(path)}`, fileBacked: true } }];
+  // A machine holding only data shows that, its whole state.
+  if (dataOnly(machine)) {
+    const lines = (machine.data ?? []).map((variable) => `${variable.name}: ${variable.kind}`);
+    elements.push({ data: { id: `data:${path}`, item: frame, kind: "data", label: lines.join("\n") || "no data", parent: frame, fileBacked: true } });
+  }
   const regions = machine.children.filter((child) => beside(child) && specs.get(child.path)?.spec.machine);
   const inside = [];
   // What starts with this machine beside its states: each region, or its box.
@@ -473,13 +481,15 @@ function initials(elements, regionId) {
 }
 
 // A machine to open, as a box with its name; its double border says it opens.
+// One holding only data has nothing to open: a plain box, its data in its
+// sidebar.
 function box(specs, path, parent) {
-  const { module } = specs.get(path) ?? {};
+  const { spec, module } = specs.get(path) ?? {};
   return {
     data: {
       id: `machine:${path}`,
       item: `machine:${path}`,
-      kind: "machine",
+      kind: dataOnly(spec?.machine) ? "data" : "machine",
       label: stem(path),
       module: module?.id,
       path,
