@@ -317,7 +317,10 @@ down. When one machine owns all the others, the Behaviour view shows just that
 machine; double-clicking it opens its state diagram: its states and
 transitions, each arrow labelled with the events that take it, and the machines
 it owns as double-bordered boxes inside the state they live in, or beside the
-states. Double-clicking one opens its own
+states. Each owned machine has an arrow into it from where it starts: the
+transition creating it, or the start dot when the owner's own `create` does,
+through a fork bar, as in UML, when it starts together with a state or other
+machines. Double-clicking one opens its own
 diagram the same way, and the breadcrumb leads back up. With several outermost
 machines, the view maps them as boxes, each machine inside the one containing
 it, with no uses lines between machines nested together; double-clicking one,

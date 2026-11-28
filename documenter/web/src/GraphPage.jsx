@@ -253,6 +253,11 @@ function graphStyle() {
       style: { "border-width": 3 },
     },
     {
+      // Where a transition starts several machines together, as UML's fork.
+      selector: "node[kind = 'fork']",
+      style: { shape: "rectangle", width: 5, height: 28, "background-color": color("--text"), "border-width": 0, label: "" },
+    },
+    {
       selector: "node[kind = 'start']",
       style: { shape: "ellipse", width: 14, height: 14, "background-color": color("--text"), "border-width": 0 },
     },

@@ -31,10 +31,14 @@ pub(super) struct Model {
     pub(super) uses: Vec<Use>,
 }
 
-/// An action, where one of its branches leaves the machine, and the
-/// `name::member` references the branch makes: `None` when it can happen in
-/// any state and leave it as it was.
-pub(super) type Use = (String, Option<BTreeSet<String>>, BTreeSet<(String, String)>);
+/// An action, the `(from, to)` states one of its branches takes the machine
+/// between, and the `name::member` references the branch makes: `None` when
+/// it can happen in any state and leave it as it was.
+pub(super) type Use = (
+    String,
+    Option<BTreeSet<(String, String)>>,
+    BTreeSet<(String, String)>,
+);
 
 const KEYWORDS: [&str; 11] = [
     "action", "val", "def", "pure", "var", "type", "import", "export", "const", "temporal", "run",
@@ -133,16 +137,18 @@ pub(super) fn read(source: &str) -> Model {
                 .from
                 .clone()
                 .unwrap_or_else(|| machine.states.iter().cloned().collect());
-            let after = targets
+            let moves = targets
                 .iter()
-                .flat_map(|(target, _)| match target {
-                    Target::State(state) => vec![state.clone()],
-                    Target::Same => from.iter().cloned().collect(),
+                .flat_map(|(target, _)| {
+                    from.iter().map(move |from| match target {
+                        Target::State(state) => (from.clone(), state.clone()),
+                        Target::Same => (from.clone(), from.clone()),
+                    })
                 })
                 .collect();
             model.uses.push((
                 name.clone(),
-                (!anywhere).then_some(after),
+                (!anywhere).then_some(moves),
                 branch.mentions.clone(),
             ));
         }

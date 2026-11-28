@@ -342,18 +342,41 @@ export function machineElements(workspace, path) {
       },
     });
   }
+  // Each child starts where its owner creates it: on the transitions that
+  // do, or with the owner itself, an arrow into it from a fork bar when it
+  // starts together with something else.
+  const forks = new Map();
+  const starting = [];
+  for (const child of machine.children) {
+    if (!child.created_by) continue;
+    if (child.created_by.length === 0) starting.push(`machine:${child.path}`);
+    for (const { from, to, event } of child.created_by) {
+      const key = `${from} -> ${to} / ${event}`;
+      if (!forks.has(key)) forks.set(key, { from, to, event, children: [] });
+      forks.get(key).children.push(`machine:${child.path}`);
+    }
+  }
   const edges = new Map();
   for (const { from, to, event } of machine.transitions) {
+    if (forks.has(`${from} -> ${to} / ${event}`)) continue;
     const key = `${from} -> ${to}`;
-    const existing = edges.get(key);
+    if (!edges.has(key)) edges.set(key, { data: { id: key, source: id(from), target: id(to), events: [], transition: true } });
     // An event with several guards between the same two states is one line.
-    if (existing) {
-      if (!existing.data.label.split("\n").includes(event)) existing.data.label += `\n${event}`;
-    }
-    else edges.set(key, { data: { id: key, source: id(from), target: id(to), label: event, transition: true } });
+    const { events } = edges.get(key).data;
+    if (!events.includes(event)) events.push(event);
   }
-  const start = machine.initial
-    ? [{ data: { id: "__start__", kind: "start" } }, { data: { id: "__start__ -> initial", source: "__start__", target: id(machine.initial) } }]
-    : [];
-  return [...start, ...nodes, ...edges.values()];
+  const arrows = [...edges.values()].map(({ data: { events, ...data } }) => ({ data: { ...data, label: events.join("\n") } }));
+  const fork = (forkId, source, label, targets) => [
+    { data: { id: forkId, kind: "fork" } },
+    { data: { id: `${source} -> ${forkId}`, source, target: forkId, transition: true, label } },
+    ...targets.map((target) => ({ data: { id: `${forkId} -> ${target}`, source: forkId, target, transition: true, label: "" } })),
+  ];
+  for (const [key, { from, to, event, children }] of forks) {
+    arrows.push(...fork(`fork:${key}`, id(from), event, [id(to), ...children]));
+  }
+  const firsts = [...(machine.initial ? [id(machine.initial)] : []), ...starting];
+  const start = firsts.length === 0 ? [] : [{ data: { id: "__start__", kind: "start" } }];
+  if (firsts.length === 1) start.push({ data: { id: "__start__ -> initial", source: "__start__", target: firsts[0] } });
+  if (firsts.length > 1) start.push(...fork("fork:start", "__start__", "", firsts));
+  return [...start, ...nodes, ...arrows];
 }

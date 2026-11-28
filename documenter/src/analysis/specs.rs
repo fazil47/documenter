@@ -19,7 +19,9 @@ use std::path::Path;
 
 mod machine;
 
-use super::model::{Child, Language, Machine, Module, Participant, Spec, Transition, summary};
+use super::model::{
+    Child, Creation, Language, Machine, Module, Participant, Spec, Transition, summary,
+};
 use super::{javascript, rust};
 
 /// Fills in the state models and oracles of `modules`, whose files are under
@@ -266,7 +268,7 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
 }
 
 /// The machines `model` owns (see `Child`): those it creates, by calling
-/// their `create`, each in the state its creating transition enters.
+/// their `create`, each in the state its creating transitions enter.
 fn owned_children(
     model: &machine::Model,
     imports: &[(String, String)],
@@ -277,34 +279,44 @@ fn owned_children(
         .filter(|(alias, path)| {
             known(path) && model.calls.contains(&(alias.clone(), "create".to_owned()))
         })
-        .map(|(alias, path)| Child {
-            path: path.clone(),
-            state: creation_state(model, alias),
+        .map(|(alias, path)| {
+            let created_by = creations(model, alias);
+            Child {
+                path: path.clone(),
+                state: home(&created_by),
+                created_by: created_by.unwrap_or_default(),
+            }
         })
         .collect()
 }
 
-/// The state `model` is in once it has created the machine it imports as
-/// `alias`: the one its creating transitions enter, when they all enter the
-/// same. None when its own `create` creates it, or a transition that can
-/// happen in any state does, so it belongs to `model` as a whole.
-fn creation_state(model: &machine::Model, alias: &str) -> Option<String> {
+/// The transitions of `model` that create the machine it imports as `alias`.
+/// None when its own `create` does, or one that can happen in any state, so
+/// the child belongs to `model` as a whole.
+fn creations(model: &machine::Model, alias: &str) -> Option<Vec<Creation>> {
     let created = (alias.to_owned(), "create".to_owned());
-    let mut states = BTreeSet::new();
-    for (action, after, mentions) in &model.uses {
+    let mut creations = BTreeSet::new();
+    for (action, moves, mentions) in &model.uses {
         if !mentions.contains(&created) {
             continue;
         }
         if action == "create" {
             return None;
         }
-        states.extend(after.as_ref()?.iter().cloned());
+        creations.extend(moves.as_ref()?.iter().map(|(from, to)| Creation {
+            from: from.clone(),
+            to: to.clone(),
+            event: action.clone(),
+        }));
     }
-    let mut states = states.into_iter();
-    match (states.next(), states.next()) {
-        (Some(state), None) => Some(state),
-        _ => None,
-    }
+    Some(creations.into_iter().collect())
+}
+
+/// The state a child lives in: the one all its creating transitions enter.
+fn home(creations: &Option<Vec<Creation>>) -> Option<String> {
+    let mut states = creations.as_ref()?.iter().map(|creation| &creation.to);
+    let first = states.next()?;
+    states.all(|state| state == first).then(|| first.clone())
 }
 
 /// The modules a Lean file imports, such as `analysis.oracle.Graph`.
@@ -379,10 +391,20 @@ mod tests {
         let lived = house(
             "  action moveIn = all { houseState == Empty, houseState' = Lived, door::create }\n  action knock = all { houseState' = houseState, door::swing }",
         );
-        assert_eq!(creation_state(&lived, "door").as_deref(), Some("Lived"));
+        let home_of = |model: &machine::Model| home(&creations(model, "door"));
+        assert_eq!(home_of(&lived).as_deref(), Some("Lived"));
+        assert_eq!(
+            creations(&lived, "door").unwrap(),
+            [Creation {
+                from: "Empty".to_owned(),
+                to: "Lived".to_owned(),
+                event: "moveIn".to_owned(),
+            }]
+        );
         // Created by the house's own constructor: the door belongs to the whole house.
         let built = house("  action create = all { houseState' = Empty, door::create }");
-        assert_eq!(creation_state(&built, "door"), None);
+        assert_eq!(home_of(&built), None);
+        assert_eq!(creations(&built, "door"), None);
         // Only creating makes an owner: using a door is not owning it.
         let visitor = house("  action knock = all { houseState' = houseState, door::swing }");
         let imports = [("door".to_owned(), "src/quint/door.qnt".to_owned())];

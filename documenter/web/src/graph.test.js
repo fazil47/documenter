@@ -330,6 +330,37 @@ describe("state machines", () => {
     expect(box("app/quint/clock.qnt").parent).toBeUndefined();
   });
 
+  it("starts each machine from the transition creating it, through a fork bar", () => {
+    const living = {
+      ...workspace,
+      modules: [{
+        ...workspace.modules[0],
+        state_models: [
+          spec("app/quint/event_loop.qnt", machine(["Suspended", "Running"], "Suspended", [
+            { from: "Suspended", to: "Running", event: "resumed" },
+          ], [
+            { path: "app/quint/window.qnt", state: "Running", created_by: [{ from: "Suspended", to: "Running", event: "resumed" }] },
+            { path: "app/quint/clock.qnt", state: null, created_by: [] },
+          ])),
+          spec("app/quint/window.qnt", machine(["NotCreated"], "NotCreated", [])),
+          spec("app/quint/clock.qnt", machine(["Ticking"], "Ticking", [])),
+        ],
+      }],
+    };
+    const arrows = machineElements(living, "app/quint/event_loop.qnt")
+      .filter((element) => element.data.source)
+      .map((element) => [element.data.source, element.data.target, element.data.label ?? ""]);
+    const fork = "fork:Suspended -> Running / resumed";
+    expect(arrows).toEqual([
+      ["__start__", "fork:start", ""],
+      ["fork:start", "state:Suspended", ""],
+      ["fork:start", "machine:app/quint/clock.qnt", ""],
+      ["state:Suspended", fork, "resumed"],
+      [fork, "state:Running", ""],
+      [fork, "machine:app/quint/window.qnt", ""],
+    ]);
+  });
+
   it("draws a machine's states, its initial state, and one arrow per pair of states", () => {
     const elements = machineElements(workspace, "app/quint/event_loop.qnt");
     expect(elements.filter((element) => element.data.kind === "state").map((element) => [element.data.label, Boolean(element.data.initial)]))

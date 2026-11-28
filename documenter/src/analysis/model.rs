@@ -151,6 +151,17 @@ pub(crate) struct Machine {
 pub(crate) struct Child {
     pub(super) path: String,
     pub(super) state: Option<String>,
+    /// The owner's transitions that create it; empty when the owner's own
+    /// `create` does, so it starts with the owner.
+    pub(super) created_by: Vec<Creation>,
+}
+
+/// `event` takes the owner from state `from` to state `to`, creating a child.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct Creation {
+    pub(super) from: String,
+    pub(super) to: String,
+    pub(super) event: String,
 }
 
 /// `event` takes a machine from state `from` to state `to`, when its `guard`,
