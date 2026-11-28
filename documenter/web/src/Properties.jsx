@@ -462,6 +462,8 @@ export default function Properties({ machine, onOpenMachine, whole, folder, modu
       <button className="properties-close" type="button" aria-label="Close" onClick={onClose}>×</button>
       {diagram && element?.kind === "state"
         ? <StateProperties path={machine} state={element.label} workspace={workspace} onSelectElement={onSelectElement} />
+        : diagram && element?.kind === "region"
+        ? <MachineProperties key={element.path ?? machine} path={element.path ?? machine} workspace={workspace} onSelect={onSelect} onOpenMachine={onOpenMachine} />
         : diagram && element?.kind === "machine"
         ? <BehaviourProperties element={element} workspace={workspace} elements={elements} onSelect={onSelect} onSelectElement={onSelectElement} onOpenMachine={onOpenMachine} />
         : diagram

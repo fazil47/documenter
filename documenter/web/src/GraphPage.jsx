@@ -582,8 +582,9 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
     const node = focused ? graph.getElementById(focused) : graph.collection();
     // A box keeps its modules, and what they depend on.
     const own = node.union(node.descendants());
-    // In the Behaviour view, also what is inside it, such as the machines a state holds.
-    const kept = view !== "modules" ? node.closedNeighborhood().union(node.descendants()) : own.union(own.successors());
+    // In the Behaviour view, also what is inside it, such as the machines a
+    // state holds, or a region's states, with the arrows between them.
+    const kept = view !== "modules" ? node.closedNeighborhood().union(node.descendants()).union(node.descendants().connectedEdges()) : own.union(own.successors());
     graph.batch(() => {
       clearFocus(graph);
       if (node.empty()) return;

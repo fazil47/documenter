@@ -333,7 +333,7 @@ export function machineElements(workspace, path) {
   const nodes = machine.states.map((state) => ({
     data: { id: id(state), item: id(state), kind: "state", label: state, fileBacked: true, ...own, ...(state === machine.initial && { initial: true }) },
   }));
-  if (regions.length > 0) nodes.unshift({ data: { id: `region:${path}`, item: `machine:${path}`, kind: "region", label: stem(path), fileBacked: true } });
+  if (regions.length > 0) nodes.unshift({ data: { id: `region:${path}`, item: `region:${path}`, kind: "region", label: stem(path), fileBacked: true } });
   const order = [...new Set(machine.transitions.map((transition) => transition.event))];
   const regionArrows = regions.flatMap((child) => regionElements(child, specs.get(child.path).spec.machine, order));
   for (const child of machine.children.filter((child) => !regions.includes(child))) {
@@ -398,11 +398,11 @@ function regionElements(child, machine, order) {
   const region = `region:${child.path}`;
   const id = (state) => `${child.path}#${state}`;
   const elements = [
-    { data: { id: region, item: `machine:${child.path}`, kind: "region", label: stem(child.path), path: child.path, fileBacked: true } },
+    { data: { id: region, item: region, kind: "region", label: stem(child.path), path: child.path, fileBacked: true } },
     ...(machine.initial ? [{ data: { id: `${region} start`, kind: "start", parent: region } }] : []),
-    // Its states select the machine: their own details are in its diagram.
+    // Its states select its region: their own details are in its diagram.
     ...machine.states.map((state) => ({
-      data: { id: id(state), item: `machine:${child.path}`, kind: "state", label: state, parent: region, fileBacked: true, ...(state === machine.initial && { initial: true }) },
+      data: { id: id(state), item: region, kind: "state", label: state, parent: region, fileBacked: true, ...(state === machine.initial && { initial: true }) },
     })),
   ];
   if (machine.initial) {
