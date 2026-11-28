@@ -60,10 +60,11 @@ const machineLayout = {
     // has been are the ones turned around.
     "elk.layered.cycleBreaking.strategy": "DEPTH_FIRST",
   },
-  // Regions lay out their states as roomily as the diagram itself.
-  nodeLayoutOptions: (node) => (node.data("kind") === "region"
-    ? { "elk.padding": "[top=60,left=40,bottom=40,right=40]", "elk.spacing.nodeNode": "64", "elk.layered.spacing.nodeNodeBetweenLayers": "140", "elk.layered.cycleBreaking.strategy": "DEPTH_FIRST" }
-    : layoutOptions.nodeLayoutOptions(node)),
+  // The frame, regions and states holding machines lay out what they hold as
+  // roomily as a diagram without them.
+  nodeLayoutOptions: (node) => (node.isParent()
+    ? { "elk.padding": "[top=64,left=48,bottom=48,right=48]", "elk.spacing.nodeNode": "72", "elk.layered.spacing.nodeNodeBetweenLayers": "150", "elk.layered.cycleBreaking.strategy": "DEPTH_FIRST" }
+    : {}),
 };
 
 // Where the machines shown open or as boxes against a diagram's choice are kept.
