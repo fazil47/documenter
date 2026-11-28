@@ -445,6 +445,23 @@ describe("state machines", () => {
     expect(starts).toEqual(["state:Normal", "state:Unfocused"]);
   });
 
+  it("draws data flowing between machines as dashed arrows between what shows them", () => {
+    const models = [
+      spec("app/quint/engine.qnt", machine([], null, [], [
+        { path: "app/quint/window.qnt", state: null, created_by: [], triggers: {} },
+        { path: "app/quint/renderer.qnt", state: null, created_by: [], triggers: {} },
+      ])),
+      spec("app/quint/window.qnt", { ...machine([], null, []), data: [{ name: "windowId", kind: "int" }] }),
+      spec("app/quint/renderer.qnt", {
+        ...machine(["Idle"], "Idle", []),
+        inputs: [{ from: "app/quint/window.qnt", member: "windowId", variable: "surfaceWindow" }],
+      }),
+    ];
+    const living = { ...workspace, modules: [{ ...workspace.modules[0], state_models: models }] };
+    const flow = machineElements(living, "app/quint/engine.qnt").find((element) => element.data.flow)?.data;
+    expect(flow).toMatchObject({ source: "machine:app/quint/window.qnt", target: "region:app/quint/renderer.qnt", label: "windowId → surfaceWindow" });
+  });
+
   it("draws a machine's states, its initial state, and one arrow per pair of states", () => {
     const elements = machineElements(workspace, "app/quint/event_loop.qnt");
     expect(elements.filter((element) => element.data.kind === "state").map((element) => [element.data.label, Boolean(element.data.initial)]))

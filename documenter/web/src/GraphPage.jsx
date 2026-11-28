@@ -359,6 +359,16 @@ function graphStyle() {
         opacity: 0.9,
       },
     },
+    // Data flowing between machines: dashed, apart from the transitions.
+    {
+      selector: "edge[?flow]",
+      style: {
+        label: "data(label)", "text-wrap": "wrap", "line-style": "dashed", "line-dash-pattern": [6, 4],
+        "line-color": "#3b82f6", "target-arrow-color": "#3b82f6", "target-arrow-shape": "triangle", color: "#3b82f6",
+        "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": 10, "curve-style": "bezier",
+        "text-background-color": color("--bg"), "text-background-opacity": 0.85, "text-background-padding": "2px",
+      },
+    },
     // Hovering a transition lights every transition its events take, in every region.
     {
       selector: "edge.lit",
@@ -597,7 +607,8 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
     graphRef.current = graph;
     // Hidden until laid out and focused, so the unarranged graph never shows.
     containerRef.current.style.visibility = "hidden";
-    const initial = graph.layout({ ...layoutFor(view, machine), fit: false });
+    // Data flowing between machines is drawn over the layout, not part of it.
+    const initial = graph.elements().not("edge[?flow]").layout({ ...layoutFor(view, machine), fit: false });
     initial.one("layoutstop", () => {
       if (graphRef.current !== graph) return;
       setReadyGraph(graph);
@@ -676,7 +687,7 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
     graph.nodes().stop(true);
     clearFocus(graph);
     // The camera follows once the nodes have moved, so it never races the layout's own.
-    const layout = graph.layout({ ...layoutFor(view, machine), ...animation, fit: false });
+    const layout = graph.elements().not("edge[?flow]").layout({ ...layoutFor(view, machine), ...animation, fit: false });
     layout.one("layoutstop", () => graph.animate(fullView(graph), cameraMove));
     layout.run();
   }

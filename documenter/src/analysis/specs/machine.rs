@@ -44,6 +44,11 @@ pub(super) struct Model {
     /// Each set of states, one per enum-typed variable, as statecharts'
     /// parallel regions: `(variable, states, initial)`.
     pub(super) regions: Vec<(String, Vec<String>, Option<String>)>,
+    /// Each action's parameter names.
+    pub(super) parameters: BTreeMap<String, Vec<String>>,
+    /// The calls to imported modules' actions that pass values, as
+    /// `(action, name, member, arguments)`.
+    pub(super) passes: Vec<(String, String, String, Vec<String>)>,
 }
 
 /// An action, the `(from, to)` states one of its branches takes the machine
@@ -100,8 +105,9 @@ pub(super) fn read(source: &str) -> Model {
             }
             "action" => {
                 let name = identifier(rest);
-                if let Some((_, body)) = split_definition(rest) {
+                if let Some((head, body)) = split_definition(rest) {
                     actions.push((name.to_owned(), body.to_owned()));
+                    model.parameters.insert(name.to_owned(), parameters(head));
                 }
                 model.actions.insert(name.to_owned());
             }
@@ -158,10 +164,23 @@ pub(super) fn read(source: &str) -> Model {
         .filter(|(var, _)| !control.iter().any(|(state_var, _)| state_var == var))
         .cloned()
         .collect();
+    let creates = actions.iter().any(|(name, _)| name == "create");
     for (name, body) in &actions {
+        // With a `create`, `init` only gives Quint values before the machine
+        // exists: its updates say nothing about the machine.
+        if creates && name == "init" {
+            continue;
+        }
         for (var, _) in &model.data {
             if let Some(value) = assigned(body, var).filter(|value| value != var) {
                 model.updates.push((name.clone(), var.clone(), value));
+            }
+        }
+    }
+    for (name, body) in &actions {
+        for (alias, member, arguments) in calls_with_arguments(body) {
+            if model.imports.iter().any(|(import, _)| *import == alias) {
+                model.passes.push((name.clone(), alias, member, arguments));
             }
         }
     }
@@ -217,7 +236,20 @@ fn read_states(
     model: &mut Model,
 ) -> Option<String> {
     let mut initial = None;
+    let mut created = None;
     for (name, body) in actions {
+        // A machine another creates starts in what its `create` sets; `init`
+        // only gives Quint a value before then.
+        if name == "create" {
+            created = machine
+                .branches(body)
+                .into_iter()
+                .flat_map(|branch| branch.to.unwrap_or_default())
+                .find_map(|(target, _)| match target {
+                    Target::State(state) => Some(state),
+                    Target::Same => None,
+                });
+        }
         if name == "init" {
             initial = machine
                 .branches(body)
@@ -271,7 +303,7 @@ fn read_states(
             }
         }
     }
-    initial
+    created.or(initial)
 }
 
 struct Machine {
@@ -712,6 +744,34 @@ fn without_local_definitions(expression: &str) -> &str {
             .trim();
     }
     expression
+}
+
+/// The calls `name::member(arguments)` in `body`, each argument on one line.
+fn calls_with_arguments(body: &str) -> Vec<(String, String, Vec<String>)> {
+    let mut calls = Vec::new();
+    let mut offset = 0;
+    while let Some(index) = body[offset..].find("::") {
+        let at = offset + index;
+        offset = at + 2;
+        let before = &body[..at];
+        let start = before
+            .rfind(|character: char| !(character.is_alphanumeric() || character == '_'))
+            .map_or(0, |found| found + 1);
+        let member = identifier(&body[at + 2..]);
+        let open = at + 2 + member.len();
+        if start == at || member.is_empty() || !body[open..].starts_with('(') {
+            continue;
+        }
+        let Some(close) = closing(body, open) else {
+            continue;
+        };
+        let arguments = split_items(&body[open + 1..close])
+            .into_iter()
+            .map(one_line)
+            .collect();
+        calls.push((before[start..].to_owned(), member.to_owned(), arguments));
+    }
+    calls
 }
 
 /// The value `body` sets `var` to (`var' = value`), on one line.

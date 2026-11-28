@@ -20,8 +20,8 @@ use std::path::Path;
 mod machine;
 
 use super::model::{
-    Child, Creation, Language, Machine, Module, Participant, Region, Spec, Transition, Update,
-    Variable, summary,
+    Child, Creation, Input, Language, Machine, Module, Participant, Region, Spec, Transition,
+    Update, Variable, summary,
 };
 use super::{javascript, rust};
 
@@ -227,6 +227,7 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
         })
         .collect::<std::collections::BTreeMap<_, _>>();
     let checks = invariants(&read);
+    let inputs = flows(&read);
     for spec in modules
         .iter_mut()
         .flat_map(|module| &mut module.state_models)
@@ -285,6 +286,16 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
                 })
                 .collect(),
             checks: checks.get(&spec.path).cloned().unwrap_or_default(),
+            inputs: inputs
+                .get(&spec.path)
+                .into_iter()
+                .flatten()
+                .map(|(from, member, variable)| Input {
+                    from: from.clone(),
+                    member: member.clone(),
+                    variable: variable.clone(),
+                })
+                .collect(),
             regions: model
                 .regions
                 .iter()
@@ -296,6 +307,135 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
                 .collect(),
         });
     }
+}
+
+/// Where values flow between models: for each model, by path, the members of
+/// other models it stores, as `(from path, member, variable)`. A value flows
+/// when an action passes another model's member (`world::cameras`) into an
+/// imported model's action, directly or through that action's parameters and
+/// the calls it makes in turn, until an action stores it in a variable
+/// (`renderCameras' = renderCameras.union(cameras)`).
+fn flows(read: &ReadModels) -> std::collections::BTreeMap<String, Vec<(String, String, String)>> {
+    let mut flows = std::collections::BTreeMap::<String, Vec<(String, String, String)>>::new();
+    for (model, imports) in read.values() {
+        let path_of = |alias: &str| {
+            imports
+                .iter()
+                .find(|(name, _)| name == alias)
+                .map(|(_, path)| path.clone())
+        };
+        for (_, alias, member, arguments) in &model.passes {
+            let Some(target) = path_of(alias) else {
+                continue;
+            };
+            for (index, argument) in arguments.iter().enumerate() {
+                let sources = imports
+                    .iter()
+                    .filter(|(name, _)| name != alias)
+                    .flat_map(|(name, path)| {
+                        machine_members(argument, name)
+                            .into_iter()
+                            .map(move |member| (path.clone(), member))
+                    })
+                    .collect::<Vec<_>>();
+                if sources.is_empty() {
+                    continue;
+                }
+                let mut seen = BTreeSet::new();
+                for (path, variable) in sinks(read, &target, member, index, &mut seen) {
+                    for (source, source_member) in &sources {
+                        if *source == path {
+                            continue;
+                        }
+                        let flow = (source.clone(), source_member.clone(), variable.clone());
+                        let list = flows.entry(path.clone()).or_default();
+                        if !list.contains(&flow) {
+                            list.push(flow);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    flows
+}
+
+/// The members of the model imported as `name` that `expression` mentions.
+fn machine_members(expression: &str, name: &str) -> Vec<String> {
+    let prefix = format!("{name}::");
+    let mut members = Vec::new();
+    let mut rest = expression;
+    while let Some(index) = rest.find(&prefix) {
+        let before = rest[..index].chars().next_back();
+        let member: String = rest[index + prefix.len()..]
+            .chars()
+            .take_while(|character| character.is_alphanumeric() || *character == '_')
+            .collect();
+        rest = &rest[index + prefix.len()..];
+        if before.is_some_and(|character| character.is_alphanumeric() || character == '_') {
+            continue;
+        }
+        if !member.is_empty() && !members.contains(&member) {
+            members.push(member);
+        }
+    }
+    members
+}
+
+/// The variables a value passed as argument `index` of `action` in the model
+/// at `path` ends up stored in, as `(path, variable)`: those its own updates
+/// set from the parameter, and those of the actions it passes it on to.
+fn sinks(
+    read: &ReadModels,
+    path: &str,
+    action: &str,
+    index: usize,
+    seen: &mut BTreeSet<(String, String, usize)>,
+) -> Vec<(String, String)> {
+    if !seen.insert((path.to_owned(), action.to_owned(), index)) {
+        return Vec::new();
+    }
+    let Some((model, imports)) = read.get(path) else {
+        return Vec::new();
+    };
+    let Some(parameter) = model
+        .parameters
+        .get(action)
+        .and_then(|names| names.get(index))
+    else {
+        return Vec::new();
+    };
+    let mentions = |expression: &str| {
+        expression
+            .split(|character: char| {
+                !(character.is_alphanumeric() || character == '_' || character == ':')
+            })
+            .any(|word| word == parameter)
+    };
+    let mut found = model
+        .updates
+        .iter()
+        .filter(|(setter, _, value)| setter == action && mentions(value))
+        .map(|(_, variable, _)| (path.to_owned(), variable.clone()))
+        .collect::<Vec<_>>();
+    for (caller, alias, member, arguments) in &model.passes {
+        if caller != action {
+            continue;
+        }
+        let Some(target) = imports
+            .iter()
+            .find(|(name, _)| name == alias)
+            .map(|(_, path)| path.clone())
+        else {
+            continue;
+        };
+        for (next, argument) in arguments.iter().enumerate() {
+            if mentions(argument) {
+                found.extend(sinks(read, &target, member, next, seen));
+            }
+        }
+    }
+    found
 }
 
 /// Each model's invariants, by path: the clauses of its own `val invariant`,
@@ -482,6 +622,57 @@ mod tests {
         assert_eq!(
             lean_imports("import Lean.Data.Json\nimport a.b.C\n\ndef x := 1"),
             ["Lean.Data.Json", "a.b.C"]
+        );
+    }
+
+    #[test]
+    fn follows_a_value_through_parameters_to_the_variable_storing_it() {
+        let model = |source: &str| machine::read(source);
+        let read: ReadModels = [
+            (
+                "app.qnt".to_owned(),
+                (
+                    model(
+                        "module app {\n  import window as window from \"./window\"\n  import engine as engine from \"./engine\"\n  \
+                         action start = all { window::create, engine::create(window::nextId, 3) }\n}\n",
+                    ),
+                    vec![
+                        ("window".to_owned(), "window.qnt".to_owned()),
+                        ("engine".to_owned(), "engine.qnt".to_owned()),
+                    ],
+                ),
+            ),
+            (
+                "engine.qnt".to_owned(),
+                (
+                    model(
+                        "module engine {\n  import renderer as renderer from \"./renderer\"\n  \
+                         action create(target: int, size: int): bool = renderer::create(target)\n}\n",
+                    ),
+                    vec![("renderer".to_owned(), "renderer.qnt".to_owned())],
+                ),
+            ),
+            (
+                "renderer.qnt".to_owned(),
+                (
+                    model(
+                        "module renderer {\n  var surfaceWindow: int\n  \
+                         action create(target: int): bool = surfaceWindow' = target\n}\n",
+                    ),
+                    vec![],
+                ),
+            ),
+            ("window.qnt".to_owned(), (model("module window {\n  var windowId: int\n}\n"), vec![])),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            flows(&read).get("renderer.qnt").unwrap(),
+            &[(
+                "window.qnt".to_owned(),
+                "nextId".to_owned(),
+                "surfaceWindow".to_owned()
+            )]
         );
     }
 

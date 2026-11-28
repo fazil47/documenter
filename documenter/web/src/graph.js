@@ -339,7 +339,35 @@ export function machineElements(workspace, path, opened = {}) {
     elements = diagram(specs, path, machine, opened, deepest);
     if (deepest === 0 || elements.filter((element) => element.data.kind === "state").length <= MOST_STATES) break;
   }
-  return elements;
+  return [...elements, ...flowArrows(elements, specs, machineContainers(workspace))];
+}
+
+// Dashed arrows for data flowing between machines (see `Input`): from the
+// machine a value comes from to the one storing it, each drawn as the nearest
+// box, region or frame of the diagram holding it, one arrow per pair
+// labelled `member → variable` for each value.
+function flowArrows(elements, specs, containers) {
+  const shown = new Set(elements.map((element) => element.data.id));
+  const present = (path) => {
+    for (let at = path; at; at = containers.get(at)) {
+      for (const id of [`machine:${at}`, `region:${at}`, `frame:${at}`]) if (shown.has(id)) return id;
+    }
+    return null;
+  };
+  const arrows = new Map();
+  for (const [path, { spec }] of specs) {
+    for (const input of spec.machine.inputs ?? []) {
+      const source = present(input.from);
+      const target = present(path);
+      // A value within what one box shows flows inside it, out of sight.
+      if (!source || !target || source === target || source.startsWith("frame:") || target.startsWith("frame:")) continue;
+      const key = `flow:${source} -> ${target}`;
+      if (!arrows.has(key)) arrows.set(key, { data: { id: key, source, target, flow: true, lines: [] } });
+      const line = `${input.member} → ${input.variable}`;
+      if (!arrows.get(key).data.lines.includes(line)) arrows.get(key).data.lines.push(line);
+    }
+  }
+  return [...arrows.values()].map(({ data: { lines, ...data } }) => ({ data: { ...data, label: lines.join("\n") } }));
 }
 
 // Where a machine's states go: with several sets of them, one per enum

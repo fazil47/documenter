@@ -308,7 +308,15 @@ Its other variables are its extended state. A machine holding only data, with no
 states or machines, is a plain box with a single border, which opens nothing;
 its own diagram shows its variables. A sidebar heads each by what it is: a state machine,
 which has states; a container, which only owns machines; or data. Its Data
-section lists each variable with what each action sets it to.
+section lists each variable with what each action sets it to. A machine
+another creates starts in what its `create` sets, and its `init`, which only
+gives Quint values before then, is left out. Values flowing between machines
+are followed through the actions passing them, by their parameters, to the
+variable storing them (`window::nextWindowId`, passed to `engine::create` and
+on to `renderer::create`, stored as `surfaceWindow`): a dashed arrow joins
+what shows the two machines, labelled with the value and the variable, drawn
+over the layout without moving it; a machine's sidebar lists what it takes
+and what it gives.
 
 Machines nest by ownership, as the code creates things. Each machine has a
 `create` action, its constructor, and the machine whose action calls

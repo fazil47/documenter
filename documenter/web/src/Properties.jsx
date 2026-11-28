@@ -353,7 +353,7 @@ function MachineProperties({ path, workspace, onSelect, onOpenMachine, onShow })
       </header>
       {onShow && <button type="button" onClick={() => onShow(path, "closed")}>Show as a box</button>}
       {spec.summary && <Section title="Summary"><p>{spec.summary}</p></Section>}
-      <MachineData machine={spec.machine} />
+      <MachineData path={path} machine={spec.machine} workspace={workspace} />
       <MachineStructure path={path} workspace={workspace} onOpenMachine={onOpenMachine} />
       <Section title="Beside">
         <p><ModuleLink id={module.id} onSelect={onSelect} /></p>
@@ -367,8 +367,12 @@ function MachineProperties({ path, workspace, onSelect, onOpenMachine, onShow })
 
 // A machine's extended state: each variable besides its states, with its type
 // and the actions setting it; and the invariants about the machine.
-function MachineData({ machine }) {
+function MachineData({ path, machine, workspace }) {
   if (!machine) return null;
+  // Where its values go: the machines storing them.
+  const gives = [...machineSpecs(workspace)].flatMap(([target, { spec }]) => (spec.machine.inputs ?? [])
+    .filter((input) => input.from === path)
+    .map((input) => ({ ...input, target })));
   const data = machine.data ?? [];
   const checks = machine.checks ?? [];
   return (
@@ -387,6 +391,28 @@ function MachineData({ machine }) {
                 </li>
               );
             })}
+          </ul>
+        </Section>
+      )}
+      {(machine.inputs ?? []).length > 0 && (
+        <Section title="Takes">
+          <ul className="plain-list transition-list">
+            {machine.inputs.map((input) => (
+              <li key={`${input.from} ${input.member} ${input.variable}`}>
+                <code>{input.variable}</code> ← <code>{machineName(input.from)}.{input.member}</code>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+      {gives.length > 0 && (
+        <Section title="Gives">
+          <ul className="plain-list transition-list">
+            {gives.map((give) => (
+              <li key={`${give.target} ${give.member} ${give.variable}`}>
+                <code>{give.member}</code> → <code>{machineName(give.target)}.{give.variable}</code>
+              </li>
+            ))}
           </ul>
         </Section>
       )}

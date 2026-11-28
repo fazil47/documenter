@@ -153,6 +153,17 @@ pub(crate) struct Machine {
     /// Its sets of states, one per variable of an enum type, running side by
     /// side as statecharts' parallel regions; `states` holds them all.
     pub(super) regions: Vec<Region>,
+    /// The values of other models it stores: data flowing into it.
+    pub(super) inputs: Vec<Input>,
+}
+
+/// A value flowing into a machine: `member` of the model at `from`, passed
+/// down through actions until the machine stores it in `variable`.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Input {
+    pub(super) from: String,
+    pub(super) member: String,
+    pub(super) variable: String,
 }
 
 /// One set of a machine's states: the variable holding them, the states, and
