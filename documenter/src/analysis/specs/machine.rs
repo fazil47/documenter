@@ -32,6 +32,14 @@ pub(super) struct Model {
     /// ones as `name::action`.
     pub(super) invokes: BTreeMap<String, BTreeSet<String>>,
     pub(super) uses: Vec<Use>,
+    /// Its extended state: each `var` besides the one holding its states,
+    /// as `(name, type)`.
+    pub(super) data: Vec<(String, String)>,
+    /// What its actions set those to, as `(action, var, value)`, leaving out
+    /// assignments that keep a var as it was.
+    pub(super) updates: Vec<(String, String, String)>,
+    /// The clauses of its `val invariant`, one line each.
+    pub(super) invariant: Vec<String>,
 }
 
 /// An action, the `(from, to)` states one of its branches takes the machine
@@ -113,6 +121,31 @@ pub(super) fn read(source: &str) -> Model {
                 .cloned(),
         );
         model.invokes.insert(name.clone(), invoked);
+    }
+    if let Some(body) = vals.get("invariant") {
+        let body = body.trim();
+        model.invariant = block(body, "and")
+            .or_else(|| block(body, "all"))
+            .unwrap_or_else(|| vec![body])
+            .into_iter()
+            .map(one_line)
+            .collect();
+    }
+    let state_var = vars
+        .iter()
+        .find(|(_, type_name)| type_name.ends_with("State") && types.contains_key(type_name))
+        .map(|(var, _)| var.clone());
+    model.data = vars
+        .iter()
+        .filter(|(var, _)| Some(var) != state_var.as_ref())
+        .cloned()
+        .collect();
+    for (name, body) in &actions {
+        for (var, _) in &model.data {
+            if let Some(value) = assigned(body, var).filter(|value| value != var) {
+                model.updates.push((name.clone(), var.clone(), value));
+            }
+        }
     }
     model.calls = qualified_names(&text)
         .into_iter()
@@ -612,6 +645,42 @@ fn without_local_definitions(expression: &str) -> &str {
     expression
 }
 
+/// The value `body` sets `var` to (`var' = value`), on one line.
+fn assigned(body: &str, var: &str) -> Option<String> {
+    let mut rest = body;
+    while let Some(index) = rest.find(&format!("{var}'")) {
+        let before = rest[..index].chars().next_back();
+        let after = rest[index + var.len() + 1..].trim_start();
+        rest = &rest[index + var.len() + 1..];
+        if before.is_some_and(|character| {
+            character.is_alphanumeric() || character == '_' || character == ':'
+        }) {
+            continue;
+        }
+        let Some(value) = after
+            .strip_prefix('=')
+            .filter(|value| !value.starts_with('='))
+        else {
+            continue;
+        };
+        let mut depth = 0i32;
+        let end = value
+            .char_indices()
+            .find(|(_, character)| {
+                match character {
+                    '{' | '(' | '[' => depth += 1,
+                    '}' | ')' | ']' => depth -= 1,
+                    ',' if depth == 0 => return true,
+                    _ => {}
+                }
+                depth < 0
+            })
+            .map_or(value.len(), |(index, _)| index);
+        return Some(one_line(&value[..end]));
+    }
+    None
+}
+
 /// The items of `keyword { a, b, ... }` when that is all `expression` is.
 fn block<'a>(expression: &'a str, keyword: &str) -> Option<Vec<&'a str>> {
     let rest = expression.strip_prefix(keyword)?.trim_start();
@@ -777,6 +846,37 @@ module door {
                 .contains(&("lock".to_owned(), "engage".to_owned()))
         );
         assert!(model.actions.contains("lockIt"));
+    }
+
+    #[test]
+    fn reads_extended_state_its_updates_and_invariant() {
+        let model = read(
+            "module renderer {\n  type RendererState = Idle | Busy\n  var rendererState: RendererState\n  var cameras: Set[int]\n  \
+             action init = all { rendererState' = Idle, cameras' = Set() }\n  \
+             action sync(seen: Set[int]): bool = all { rendererState' = Busy, cameras' = cameras.union(seen) }\n  \
+             action keep = all { rendererState' = rendererState, cameras' = cameras }\n  \
+             val invariant = and {\n    cameras.size() < 10,\n    rendererState == Idle or cameras != Set(),\n  }\n}\n",
+        );
+        assert_eq!(model.data, [("cameras".to_owned(), "Set[int]".to_owned())]);
+        // Keeping a variable as it was is no update.
+        assert_eq!(
+            model.updates,
+            [
+                ("init".to_owned(), "cameras".to_owned(), "Set()".to_owned()),
+                (
+                    "sync".to_owned(),
+                    "cameras".to_owned(),
+                    "cameras.union(seen)".to_owned()
+                ),
+            ]
+        );
+        assert_eq!(
+            model.invariant,
+            [
+                "cameras.size() < 10",
+                "rendererState == Idle or cameras != Set()"
+            ]
+        );
     }
 
     #[test]

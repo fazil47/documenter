@@ -20,7 +20,8 @@ use std::path::Path;
 mod machine;
 
 use super::model::{
-    Child, Creation, Language, Machine, Module, Participant, Spec, Transition, summary,
+    Child, Creation, Language, Machine, Module, Participant, Spec, Transition, Update, Variable,
+    summary,
 };
 use super::{javascript, rust};
 
@@ -225,6 +226,7 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
             (spec.path.clone(), (model, imports))
         })
         .collect::<std::collections::BTreeMap<_, _>>();
+    let checks = invariants(&read);
     for spec in modules
         .iter_mut()
         .flat_map(|module| &mut module.state_models)
@@ -265,9 +267,62 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
                 })
                 .collect(),
             children,
+            data: model
+                .data
+                .iter()
+                .map(|(name, kind)| Variable {
+                    name: name.clone(),
+                    kind: kind.clone(),
+                })
+                .collect(),
+            updates: model
+                .updates
+                .iter()
+                .map(|(action, variable, value)| Update {
+                    action: action.clone(),
+                    variable: variable.clone(),
+                    value: value.clone(),
+                })
+                .collect(),
+            checks: checks.get(&spec.path).cloned().unwrap_or_default(),
         });
     }
 }
+
+/// Each model's invariants, by path: the clauses of its own `val invariant`,
+/// and those of any model's that name its members, such as a checks module
+/// stating properties across machines; `name::member` written `name.member`.
+fn invariants(read: &ReadModels) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut checks = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for (path, (model, imports)) in read {
+        for clause in &model.invariant {
+            let mut about = machine_names(clause, imports);
+            if about.is_empty() {
+                about.insert(path.clone());
+            }
+            let shown = clause.replace("::", ".");
+            for target in about {
+                let list = checks.entry(target).or_default();
+                if !list.contains(&shown) {
+                    list.push(shown.clone());
+                }
+            }
+        }
+    }
+    checks
+}
+
+/// The paths of the models `clause` names members of, through `imports`.
+fn machine_names(clause: &str, imports: &[(String, String)]) -> BTreeSet<String> {
+    imports
+        .iter()
+        .filter(|(alias, _)| clause.contains(&format!("{alias}::")))
+        .map(|(_, path)| path.clone())
+        .collect()
+}
+
+/// Each Quint model by path, with its imports as `(name, path)`.
+type ReadModels = std::collections::BTreeMap<String, (machine::Model, Vec<(String, String)>)>;
 
 /// The machines `model` owns (see `Child`): those it creates, by calling
 /// their `create`, each in the state its creating transitions enter.

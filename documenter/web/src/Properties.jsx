@@ -345,6 +345,7 @@ function MachineProperties({ path, workspace, onSelect, onOpenMachine, onShow })
       </header>
       {onShow && <button type="button" onClick={() => onShow(path, "closed")}>Show as a box</button>}
       {spec.summary && <Section title="Summary"><p>{spec.summary}</p></Section>}
+      <MachineData machine={spec.machine} />
       <MachineStructure path={path} workspace={workspace} onOpenMachine={onOpenMachine} />
       <Section title="Beside">
         <p><ModuleLink id={module.id} onSelect={onSelect} /></p>
@@ -352,6 +353,40 @@ function MachineProperties({ path, workspace, onSelect, onOpenMachine, onShow })
       <Section title="Specification">
         <ul className="spec-list"><li><Spec spec={spec} module={module.id} model onSelect={onSelect} /></li></ul>
       </Section>
+    </>
+  );
+}
+
+// A machine's extended state: each variable besides its states, with its type
+// and the actions setting it; and the invariants about the machine.
+function MachineData({ machine }) {
+  if (!machine) return null;
+  const data = machine.data ?? [];
+  const checks = machine.checks ?? [];
+  return (
+    <>
+      {data.length > 0 && (
+        <Section title="Data">
+          <ul className="plain-list transition-list">
+            {data.map((variable) => {
+              const setters = [...new Set((machine.updates ?? []).filter((update) => update.variable === variable.name).map((update) => update.action))];
+              return (
+                <li key={variable.name}>
+                  <code>{variable.name}: {variable.kind}</code>
+                  {setters.length > 0 && <div className="chain">set by {setters.map((action, index) => <span key={action}>{index > 0 && ", "}<code>{action}</code></span>)}</div>}
+                </li>
+              );
+            })}
+          </ul>
+        </Section>
+      )}
+      {checks.length > 0 && (
+        <Section title="Checks">
+          <ul className="plain-list transition-list">
+            {checks.map((check) => <li key={check}><code className="guard">{check}</code></li>)}
+          </ul>
+        </Section>
+      )}
     </>
   );
 }
@@ -472,6 +507,17 @@ function ActionProperties({ name, machine, elements, workspace, onSelectElement 
     event,
     chains: (arrow.chains?.[event] ?? [[]]).filter((chain) => event === name || chain.includes(name)),
   })).filter(({ event, chains }) => event === name || chains.length > 0);
+  // What the action sets, in every machine of the diagram: an action of the
+  // diagram's own machine, through every action it runs; another machine's,
+  // itself only.
+  const involved = new Set(arrows.flatMap((arrow) => (arrow.chains?.[name] ?? []).flat()));
+  const diagramMachines = [machine, ...new Set(elements.map((element) => element.data.path).filter(Boolean))];
+  const updates = diagramMachines.flatMap((path) => (specs.get(path)?.spec.machine?.updates ?? []).map((update) => {
+    const qualified = path === machine ? update.action : `${machineName(path)}.${update.action}`;
+    return { ...update, path, qualified };
+  })).filter(({ qualified, path, action: setter }) => (name.includes(".")
+    ? qualified === name
+    : involved.has(qualified) || (path === machine && setter === name)));
   const callers = name.includes(".")
     ? [...new Set(arrows.flatMap((arrow) => through(arrow).flatMap(({ event, chains }) => chains
       .map((chain) => [event, ...chain.slice(0, chain.indexOf(name) + 1)].join(" ")))))]
@@ -510,6 +556,18 @@ function ActionProperties({ name, machine, elements, workspace, onSelectElement 
           </Section>
         );
       })}
+      {updates.length > 0 && (
+        <Section title="Updates">
+          <ul className="plain-list transition-list">
+            {updates.map((update) => (
+              <li key={`${update.qualified} ${update.variable}`}>
+                {machineName(update.path)}: <code>{update.variable}' = {update.value}</code>
+                {update.qualified !== name && <div className="chain">by <ActionLink name={update.qualified} onSelectElement={onSelectElement} /></div>}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
       {callers.length > 0 && (
         <Section title="Called by">
           <ul className="plain-list transition-list">

@@ -347,7 +347,13 @@ that machine (`renderSkipped → renderer.skipped → one of
 render_graph.acquireTimeout, …`); an arrow taken by several lists them. Every
 action in a chain opens the same way, another machine's with the chains
 calling it. Clicking a state, also one in a region,
-shows that state.
+shows that state. A machine's sidebar also lists its extended state, as
+statecharts call the data a machine keeps beside its finite states: each
+variable besides the one holding its states, with its type and the actions
+setting it; and its checks, the clauses of any `val invariant` naming it,
+its own or a checks module's. An action's sidebar lists what it updates on
+the way, in every machine of the diagram (`renderCameras' =
+renderCameras.union(cameras)`, by `renderer.acquired`).
 Regions open at most two machines with states deep, and the deepest close
 back into boxes while the diagram would show more than twelve states; a
 box's sidebar can **Show open here**, and a region's **Show as a box**,

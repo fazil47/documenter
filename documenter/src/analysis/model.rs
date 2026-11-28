@@ -142,6 +142,29 @@ pub(crate) struct Machine {
     /// The machines it owns: those it creates, by calling their `create`.
     /// A machine with no states of its own is a container of these.
     pub(super) children: Vec<Child>,
+    /// Its extended state: the variables besides its states, as statecharts
+    /// keep data next to a machine's finite states.
+    pub(super) data: Vec<Variable>,
+    /// What its actions set those variables to.
+    pub(super) updates: Vec<Update>,
+    /// The invariants about it, from its own model or a model checking it,
+    /// with other models' names written `name.member`.
+    pub(super) checks: Vec<String>,
+}
+
+/// A variable of a machine's extended state, and its Quint type.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Variable {
+    pub(super) name: String,
+    pub(super) kind: String,
+}
+
+/// `action` sets `variable` to `value`, the model's own expression.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Update {
+    pub(super) action: String,
+    pub(super) variable: String,
+    pub(super) value: String,
 }
 
 /// A machine another owns, and the state of its owner it lives in: the one
