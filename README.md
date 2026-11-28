@@ -336,15 +336,17 @@ groups machines running side by side, so what it holds is drawn open the same
 way, and its own diagram is just those regions. Quint has no events, only
 actions, and an action calling a machine's action in its `all { … }` moves
 both in one step, the way statecharts broadcast an event; so a region's
-transitions are labelled with the diagram's own events that cause them,
-followed through every level between, then, after a `/`, the machine's own
-action where its name differs (`renderAcquired / createBindGroup`). The
+transitions are labelled with the diagram's own actions that cause them,
+followed through every level between. The
 diagram has one start dot: an arrow from it into the initial state, or, when
 regions start with the machine, a fork bar into the initial state of each.
-Clicking an arrow taken by one event shows that event: every arrow it
-takes, in every region it moves in the same step, lit in the diagram and
-listed with what it ends up as there and its guard; an arrow taken by several
-lists them, each opening its event. Clicking a state, also one in a region,
+Clicking an arrow taken by one action shows that action: every arrow it
+takes part in, in every region it moves in the same step, lit in the diagram
+and listed with its guards and the chain of actions it runs through down to
+that machine (`renderSkipped → renderer.skipped → one of
+render_graph.acquireTimeout, …`); an arrow taken by several lists them. Every
+action in a chain opens the same way, another machine's with the chains
+calling it. Clicking a state, also one in a region,
 shows that state.
 Regions open at most two machines with states deep, and the deepest close
 back into boxes while the diagram would show more than twelve states; a

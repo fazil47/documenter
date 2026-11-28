@@ -282,3 +282,4 @@ button.toggle.active { color: var(--on-accent); background: var(--toggle-active)
   .save-status { display: none; }
 }
 .button-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.transition-list .chain { margin: 0.15rem 0 0.35rem 0; color: var(--text-soft); font-size: 0.9em; overflow-wrap: anywhere; }

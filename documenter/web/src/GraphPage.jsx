@@ -624,12 +624,12 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
     containerRef.current.style.visibility = "";
     // Shows the box labels, which stay hidden until now (see the render handler).
     graph.emit("render");
-    // A selected event lights every arrow it takes, in every region: it moves
-    // them all in one step.
+    // A selected action lights every arrow it takes part in, in every region:
+    // they all move in one step.
     graph.edges().removeClass("lit");
     if (focused?.startsWith("action:")) {
       const name = focused.slice("action:".length);
-      graph.edges("[events]").filter((edge) => edge.data("events").includes(name)).addClass("lit");
+      graph.edges("[steps]").filter((edge) => edge.data("steps").includes(name)).addClass("lit");
     }
     const node = focused ? graph.getElementById(focused) : graph.collection();
     // A box keeps its modules, and what they depend on.

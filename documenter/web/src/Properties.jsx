@@ -395,23 +395,35 @@ function StateProperties({ path, state, workspace, onSelectElement, idOf = (targ
   );
 }
 
-// What an event ends up as in the machine an arrow moves: the actions of that
-// machine it calls, after a slash, as the diagram labels them; several are
-// alternatives, of which the model picks one.
-function Effects({ name, effects = [] }) {
-  const others = effects.filter((effect) => effect !== name);
-  if (others.length === 0) return null;
+// An action, to select: the diagram's own (`renderSkipped`) or another
+// machine's (`render_graph.acquireTimeout`).
+function ActionLink({ name, onSelectElement }) {
   return (
-    <>
-      {" / "}
-      {others.length > 1 && "one of "}
-      {others.map((effect, index) => <span key={effect}>{index > 0 && ", "}<code>{effect}</code></span>)}
-    </>
+    <a href={`#${name}`} onClick={(event) => { event.preventDefault(); onSelectElement(`action:${name}`); }}><code>{name}</code></a>
   );
 }
 
-// An arrow of a state diagram taken by several events: each, with what it ends
-// up as in the arrow's machine, to select.
+// How an event reaches the machine an arrow moves: its chains of actions,
+// those differing only in the last as one of several, the model picking one.
+function Chains({ event, chains, onSelectElement }) {
+  const groups = new Map();
+  for (const chain of chains ?? [[]]) {
+    const head = [event, ...chain.slice(0, -1)].join(" ");
+    if (!groups.has(head)) groups.set(head, { steps: [event, ...chain.slice(0, -1)], last: [] });
+    if (chain.length > 0) groups.get(head).last.push(chain[chain.length - 1]);
+  }
+  return [...groups.values()].map(({ steps, last }) => (
+    <div key={steps.join(" ")} className="chain">
+      {steps.map((step, index) => <span key={step}>{index > 0 && " → "}<ActionLink name={step} onSelectElement={onSelectElement} /></span>)}
+      {last.length > 0 && " → "}
+      {last.length > 1 && "one of "}
+      {last.map((step, index) => <span key={step}>{index > 0 && ", "}<ActionLink name={step} onSelectElement={onSelectElement} /></span>)}
+    </div>
+  ));
+}
+
+// An arrow of a state diagram taken by several events: each, with how it
+// reaches the arrow's machine, to select.
 function TransitionProperties({ element, elements, onSelectElement }) {
   const label = (nodeId) => elements.find((other) => other.data.id === nodeId)?.data.label ?? nodeId;
   return (
@@ -423,10 +435,7 @@ function TransitionProperties({ element, elements, onSelectElement }) {
       <Section title="Taken on">
         <ul className="plain-list transition-list">
           {element.events.map((name) => (
-            <li key={name}>
-              <a href={`#${name}`} onClick={(event) => { event.preventDefault(); onSelectElement(`action:${name}`); }}><code>{name}</code></a>
-              <Effects name={name} effects={element.effects?.[name]} />
-            </li>
+            <li key={name}><Chains event={name} chains={element.chains?.[name]} onSelectElement={onSelectElement} /></li>
           ))}
         </ul>
       </Section>
@@ -434,12 +443,15 @@ function TransitionProperties({ element, elements, onSelectElement }) {
   );
 }
 
-// An event of the diagram's machine: the arrows it takes, in every region it
-// moves in one step, each with what it ends up as there and its guard.
-function EventProperties({ name, machine, elements, workspace, onSelectElement }) {
+// An action: the diagram's own, or another machine's it runs through. The
+// arrows it takes part in, in every machine it moves in one step, each with
+// how it gets there and its guards; and for another machine's, the chains
+// of actions calling it.
+function ActionProperties({ name, machine, elements, workspace, onSelectElement }) {
   const specs = machineSpecs(workspace);
+  const [owner, action] = name.includes(".") ? name.split(".") : [machineName(machine), name];
   const node = (nodeId) => elements.find((other) => other.data.id === nodeId)?.data;
-  const arrows = elements.filter((element) => element.data.events?.includes(name)).map((element) => element.data);
+  const arrows = elements.filter((element) => element.data.steps?.includes(name)).map((element) => element.data);
   const machines = [...new Set(arrows.map((arrow) => arrow.machine))];
   const state = (nodeId) => {
     const target = node(nodeId);
@@ -453,30 +465,42 @@ function EventProperties({ name, machine, elements, workspace, onSelectElement }
       ? <a href={`#${target.label}`} onClick={(event) => { event.preventDefault(); onSelectElement(target.id); }}>{target.label}</a>
       : <span>{target.label?.split("\n")[0]}</span>;
   };
+  // The chains through this action, per event, on an arrow.
+  const through = (arrow) => arrow.events.map((event) => ({
+    event,
+    chains: (arrow.chains?.[event] ?? [[]]).filter((chain) => event === name || chain.includes(name)),
+  })).filter(({ event, chains }) => event === name || chains.length > 0);
+  const callers = name.includes(".")
+    ? [...new Set(arrows.flatMap((arrow) => through(arrow).flatMap(({ event, chains }) => chains
+      .map((chain) => [event, ...chain.slice(0, chain.indexOf(name) + 1)].join(" ")))))]
+    : [];
   return (
     <>
       <header className="properties-heading">
-        <div className="eyebrow">Event of {machineName(machine)}</div>
-        <h2>{name}</h2>
+        <div className="eyebrow">Action of {owner}</div>
+        <h2>{action}</h2>
       </header>
       {machines.map((path) => {
-        const own = arrows.filter((arrow) => arrow.machine === path);
         const transitions = specs.get(path)?.spec.machine?.transitions ?? [];
         return (
           <Section key={path} title={`Moves ${machineName(path)}`}>
             <ul className="plain-list transition-list">
-              {own.map((arrow) => {
-                const effects = (arrow.effects?.[name] ?? [name]);
+              {arrows.filter((arrow) => arrow.machine === path).map((arrow) => {
                 const from = node(arrow.source)?.label;
                 const to = node(arrow.target)?.label;
+                const ways = through(arrow);
+                const leaves = ways.flatMap(({ event, chains }) => chains.map((chain) => (chain.length ? chain[chain.length - 1].split(".")[1] : event)));
                 const guards = transitions
-                  .filter((transition) => effects.includes(transition.event) && transition.from === from && transition.to === to && transition.guard)
+                  .filter((transition) => leaves.includes(transition.event) && transition.from === from && transition.to === to && transition.guard)
                   .map((transition) => transition.guard);
                 return (
                   <li key={arrow.id}>
                     {state(arrow.source)} → {state(arrow.target)}
-                    <Effects name={name} effects={effects} />
                     {guards.map((guard) => <code key={guard} className="guard">[{guard}]</code>)}
+                    {/* Another machine's action has its chains under Called by. */}
+                    {!name.includes(".") && ways.some(({ chains }) => chains.some((chain) => chain.length > 0)) && ways.map(({ event, chains }) => (
+                      <Chains key={event} event={event} chains={chains} onSelectElement={onSelectElement} />
+                    ))}
                   </li>
                 );
               })}
@@ -484,6 +508,17 @@ function EventProperties({ name, machine, elements, workspace, onSelectElement }
           </Section>
         );
       })}
+      {callers.length > 0 && (
+        <Section title="Called by">
+          <ul className="plain-list transition-list">
+            {callers.map((line) => (
+              <li key={line}>
+                {line.split(" ").map((step, index) => <span key={step}>{index > 0 && " → "}<ActionLink name={step} onSelectElement={onSelectElement} /></span>)}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
     </>
   );
 }
@@ -559,7 +594,7 @@ export default function Properties({ machine, action, onOpenMachine, onShow, who
     <aside className="properties" aria-label="Properties">
       <button className="properties-close" type="button" aria-label="Close" onClick={onClose}>×</button>
       {diagram && action
-        ? <EventProperties key={action} name={action} machine={machine} elements={elements} workspace={workspace} onSelectElement={onSelectElement} />
+        ? <ActionProperties key={action} name={action} machine={machine} elements={elements} workspace={workspace} onSelectElement={onSelectElement} />
         : diagram && element?.transition
         ? <TransitionProperties element={element} elements={elements} onSelectElement={onSelectElement} />
         : diagram && element?.kind === "state" && element.machine

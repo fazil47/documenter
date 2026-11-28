@@ -390,7 +390,7 @@ describe("state machines", () => {
     const arrows = elements.filter((element) => element.data.transition && !element.data.id.includes("fork:start")).map((element) => [element.data.source, element.data.target, element.data.label, element.data.events]);
     expect(arrows).toEqual([
       ["state:Idle", "state:Acquired", "acquire", ["acquire"]],
-      ["app/quint/binding.qnt#Unbound", "app/quint/binding.qnt#Bound", "acquire\n/ bind", ["acquire"]],
+      ["app/quint/binding.qnt#Unbound", "app/quint/binding.qnt#Bound", "acquire", ["acquire"]],
       ["app/quint/binding.qnt#Bound", "app/quint/binding.qnt#Unbound", "create", ["create"]],
     ]);
   });
@@ -413,8 +413,10 @@ describe("state machines", () => {
     expect(data("region:app/quint/binding.qnt").parent).toBe("region:app/quint/graph.qnt");
     // Arrows are labelled with the engine's own events, through every level.
     const label = (source) => elements.find((element) => element.data.source === source && element.data.transition)?.data.label;
-    expect(label("app/quint/graph.qnt#Idle")).toBe("renderAcquired\n/ acquire");
-    expect(label("app/quint/binding.qnt#Unbound")).toBe("renderAcquired\n/ bind");
+    expect(label("app/quint/graph.qnt#Idle")).toBe("renderAcquired");
+    const arrow = (source) => elements.find((element) => element.data.source === source && element.data.transition)?.data;
+    expect(arrow("app/quint/binding.qnt#Unbound").chains).toEqual({ renderAcquired: [["renderer.acquire", "graph.acquire", "binding.bind"]] });
+    expect(arrow("app/quint/binding.qnt#Unbound").steps).toEqual(["renderAcquired", "renderer.acquire", "graph.acquire", "binding.bind"]);
     // Shown as a box when asked, with how many states it has.
     const closed = machineElements(living, "app/quint/engine.qnt", { "app/quint/graph.qnt": "closed" });
     expect(closed.find((element) => element.data.id === "machine:app/quint/graph.qnt").data.label).toBe("graph\n2 states");

@@ -342,6 +342,9 @@ export function machineElements(workspace, path, opened = {}) {
   return elements;
 }
 
+// The diagram's own events cause themselves, with no actions between.
+const itself = (action) => [{ event: action, chain: [] }];
+
 // Whether `child` runs beside its owner: it starts with it, and lives in no
 // one state of it.
 const beside = (child) => !child.state && child.created_by?.length === 0 && Boolean(child.triggers);
@@ -356,7 +359,7 @@ function diagram(specs, path, machine, opened, deepest) {
   // What starts with this machine beside its states: each region, or its box.
   const besides = [];
   for (const child of regions) {
-    const shownChild = region(specs, child, frame, (action) => action, order, opened, machine.states.length > 0 ? 1 : 0, deepest);
+    const shownChild = region(specs, child, frame, itself, order, opened, machine.states.length > 0 ? 1 : 0, deepest);
     besides.push(shownChild[0].data.id);
     inside.push(...shownChild);
   }
@@ -373,7 +376,7 @@ function diagram(specs, path, machine, opened, deepest) {
   const shown = (child) => (asked(child) ? `region:${child.path}` : `machine:${child.path}`);
   for (const child of boxes) {
     const parent = child.state ? id(child.state) : ownParent;
-    if (asked(child)) inside.push(...region(specs, child, parent, (action) => action, order, opened, 1, deepest));
+    if (asked(child)) inside.push(...region(specs, child, parent, itself, order, opened, 1, deepest));
     else elements.push(box(specs, child.path, parent));
   }
   // Each child starts where its owner creates it: on the transitions that
@@ -395,15 +398,16 @@ function diagram(specs, path, machine, opened, deepest) {
   for (const { from, to, event } of machine.transitions) {
     if (forks.has(`${from} -> ${to} / ${event}`)) continue;
     const key = `${from} -> ${to}`;
-    if (!edges.has(key)) edges.set(key, { data: { id: key, item: key, source: id(from), target: id(to), events: [], transition: true, machine: path } });
+    if (!edges.has(key)) edges.set(key, { data: { id: key, item: key, source: id(from), target: id(to), events: [], steps: [], transition: true, machine: path } });
     // An event with several guards between the same two states is one line.
-    const { events } = edges.get(key).data;
+    const { events, steps } = edges.get(key).data;
     if (!events.includes(event)) events.push(event);
+    if (!steps.includes(event)) steps.push(event);
   }
   const arrows = [...edges.values()].map(({ data }) => ({ data: { ...data, label: data.events.join("\n") } }));
   const fork = (forkId, source, label, targets) => [
     { data: { id: forkId, kind: "fork", parent: ownParent } },
-    { data: { id: `${source} -> ${forkId}`, ...(label && { item: `${source} -> ${forkId}`, events: [label], machine: path }), source, target: forkId, transition: true, label } },
+    { data: { id: `${source} -> ${forkId}`, ...(label && { item: `${source} -> ${forkId}`, events: [label], steps: [label], machine: path }), source, target: forkId, transition: true, label } },
     ...targets.map((target) => ({ data: { id: `${forkId} -> ${target}`, source: forkId, target, transition: true, label: "" } })),
   ];
   // Entering a machine inside a state enters the state too, as in UML, so
@@ -412,7 +416,7 @@ function diagram(specs, path, machine, opened, deepest) {
     const targets = (within ? children : [id(to), ...children]).flatMap((target) => (target.startsWith("region:") ? initials([...elements, ...inside], target) : [target]));
     if (targets.length === 1) {
       const arrow = `${id(from)} -> ${targets[0]} / ${event}`;
-      arrows.push({ data: { id: arrow, item: arrow, source: id(from), target: targets[0], transition: true, events: [event], label: event, machine: path } });
+      arrows.push({ data: { id: arrow, item: arrow, source: id(from), target: targets[0], transition: true, events: [event], steps: [event], label: event, machine: path } });
     }
     else arrows.push(...fork(`fork:${key}`, id(from), event, targets));
   }
@@ -479,7 +483,10 @@ function region(specs, child, parent, causes, order, opened, depth, deepest) {
   const stateful = machine.states.length > 0;
   const open = opened[child.path] ? opened[child.path] === "open" : beside(child) && (!stateful || depth < deepest);
   if (!open) return [box(specs, child.path, parent)];
-  const own = (action) => (child.triggers[action] ?? []).flatMap(causes);
+  // What causes an action of this machine: the diagram's events, each with
+  // the chain of actions from it down to this one.
+  const own = (action) => (child.triggers[action] ?? []).flatMap((caller) => causes(caller)
+    .map(({ event, chain }) => ({ event, chain: [...chain, `${stem(child.path)}.${action}`] })));
   const regionId = `region:${child.path}`;
   const id = (state) => `${child.path}#${state}`;
   const elements = [
@@ -488,30 +495,27 @@ function region(specs, child, parent, causes, order, opened, depth, deepest) {
       data: { id: id(state), item: id(state), kind: "state", label: state, machine: child.path, parent: regionId, fileBacked: true, ...(state === machine.initial && { initial: true }) },
     })),
   ];
-  // Each arrow's label: the events causing it, each set once, with the
-  // actions they end up as here. Guards are in the machine's own diagram.
+  // Each arrow is labelled with the diagram's events that cause it. Each
+  // keeps, per event, the chains of actions it runs through down to this
+  // machine's (`renderer.skipped`, `render_graph.acquireTimeout`), and all the
+  // actions it involves as `steps`, to light when one is selected.
   const edges = new Map();
   for (const { from, to, event } of machine.transitions) {
-    const events = [...new Set(own(event))].sort((a, b) => order.indexOf(a) - order.indexOf(b));
-    if (events.length === 0) continue;
+    const reached = own(event);
+    if (reached.length === 0) continue;
     const key = `${regionId} ${from} -> ${to}`;
-    if (!edges.has(key)) edges.set(key, { data: { id: key, item: key, source: id(from), target: id(to), events: [], effects: {}, transition: true, machine: child.path }, causes: new Map() });
-    const edge = edges.get(key);
-    const cause = events.join("\n");
-    if (!edge.causes.has(cause)) edge.causes.set(cause, { events, actions: [] });
-    const { actions } = edge.causes.get(cause);
-    if (!actions.includes(event)) actions.push(event);
-    for (const name of events) {
-      if (!edge.data.events.includes(name)) edge.data.events.push(name);
-      edge.data.effects[name] = [...new Set([...(edge.data.effects[name] ?? []), event])];
+    if (!edges.has(key)) edges.set(key, { data: { id: key, item: key, source: id(from), target: id(to), events: [], chains: {}, steps: [], transition: true, machine: child.path } });
+    const { data } = edges.get(key);
+    for (const { event: cause, chain } of reached) {
+      if (!data.events.includes(cause)) data.events.push(cause);
+      data.chains[cause] = [...(data.chains[cause] ?? []), chain];
+      for (const step of [cause, ...chain]) if (!data.steps.includes(step)) data.steps.push(step);
     }
   }
-  const label = (cause, { events, actions }) => (events.length === 1 && actions.length === 1 && events[0] === actions[0]
-    ? cause
-    : `${cause}\n/ ${actions.join(", ")}`);
-  elements.push(...[...edges.values()].map(({ data, causes }) => ({
-    data: { ...data, label: [...causes].map(([cause, effect]) => label(cause, effect)).join("\n") },
-  })));
+  elements.push(...[...edges.values()].map(({ data }) => {
+    data.events.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    return { data: { ...data, label: data.events.join("\n") } };
+  }));
   for (const inner of machine.children) {
     if (!specs.get(inner.path)?.spec.machine) continue;
     elements.push(...region(specs, inner, inner.state ? id(inner.state) : regionId, own, order, opened, depth + (stateful ? 1 : 0), deepest));
