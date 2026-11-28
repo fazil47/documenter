@@ -342,6 +342,22 @@ export function machineElements(workspace, path, opened = {}) {
   return elements;
 }
 
+// Where a machine's states go: with several sets of them, one per enum
+// variable, each set in a region of its own inside `parent`, named after its
+// variable, as statecharts draw a machine's parallel regions. With the
+// initial states, each set's.
+function stateSets(machine, prefix, parent) {
+  const sets = machine.regions ?? [];
+  const initials = sets.length > 0 ? sets.map((set) => set.initial).filter(Boolean) : [machine.initial].filter(Boolean);
+  if (sets.length < 2) return { regions: [], parentOf: () => parent, initials };
+  const setOf = new Map(sets.flatMap((set) => set.states.map((state) => [state, `${prefix}:${set.variable}`])));
+  return {
+    regions: sets.map((set) => ({ data: { id: `${prefix}:${set.variable}`, item: `${prefix}:${set.variable}`, kind: "region", label: set.variable, parent, fileBacked: true } })),
+    parentOf: (state) => setOf.get(state) ?? parent,
+    initials,
+  };
+}
+
 // The diagram's own events cause themselves, with no actions between.
 const itself = (action) => [{ event: action, chain: [] }];
 
@@ -367,8 +383,10 @@ function diagram(specs, path, machine, opened, deepest) {
   const opens = inside.some((element) => element.data.kind === "region");
   const ownParent = machine.states.length > 0 && opens ? `region:${path}` : frame;
   if (ownParent !== frame) elements.push({ data: { id: ownParent, item: ownParent, kind: "region", label: stem(path), parent: frame, fileBacked: true } });
+  const sets = stateSets(machine, `sets:${path}`, ownParent);
+  elements.push(...sets.regions);
   elements.push(...machine.states.map((state) => ({
-    data: { id: id(state), item: id(state), kind: "state", label: state, fileBacked: true, parent: ownParent, ...(state === machine.initial && { initial: true }) },
+    data: { id: id(state), item: id(state), kind: "state", label: state, fileBacked: true, parent: sets.parentOf(state), ...(sets.initials.includes(state) && { initial: true }) },
   })));
   const boxes = machine.children.filter((child) => !regions.includes(child));
   // Shown open only when asked: it lives in one state, a detail of it.
@@ -425,7 +443,7 @@ function diagram(specs, path, machine, opened, deepest) {
   // initial state, as UML starts parallel regions together.
   const all = [...elements, ...arrows, ...inside];
   const entries = (target) => (target.startsWith("region:") ? initials(all, target) : [target]);
-  const firsts = [...(machine.initial ? [id(machine.initial)] : []), ...starting, ...besides].flatMap(entries);
+  const firsts = [...sets.initials.map(id), ...starting, ...besides].flatMap(entries);
   const startParent = firsts.length > 1 ? frame : ownParent;
   const start = firsts.length === 0 ? [] : [{ data: { id: "__start__", kind: "start", parent: startParent } }];
   if (firsts.length === 1) start.push({ data: { id: "__start__ -> initial", source: "__start__", target: firsts[0] } });
@@ -490,10 +508,14 @@ function region(specs, child, parent, causes, order, opened, depth, deepest) {
   const id = (state) => `${child.path}#${state}`;
   const elements = [
     { data: { id: regionId, item: regionId, kind: "region", label: stem(child.path), path: child.path, parent, fileBacked: true } },
-    ...machine.states.map((state) => ({
-      data: { id: id(state), item: id(state), kind: "state", label: state, machine: child.path, parent: regionId, fileBacked: true, ...(state === machine.initial && { initial: true }) },
-    })),
   ];
+  const sets = stateSets(machine, `sets:${child.path}`, regionId);
+  elements.push(
+    ...sets.regions,
+    ...machine.states.map((state) => ({
+      data: { id: id(state), item: id(state), kind: "state", label: state, machine: child.path, parent: sets.parentOf(state), fileBacked: true, ...(sets.initials.includes(state) && { initial: true }) },
+    })),
+  );
   // Each arrow is labelled with the diagram's events that cause it. Each
   // keeps, per event, the chains of actions it runs through down to this
   // machine's (`renderer.skipped`, `render_graph.acquireTimeout`), and all the

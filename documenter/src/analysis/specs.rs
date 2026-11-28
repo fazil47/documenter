@@ -20,8 +20,8 @@ use std::path::Path;
 mod machine;
 
 use super::model::{
-    Child, Creation, Language, Machine, Module, Participant, Spec, Transition, Update, Variable,
-    summary,
+    Child, Creation, Language, Machine, Module, Participant, Region, Spec, Transition, Update,
+    Variable, summary,
 };
 use super::{javascript, rust};
 
@@ -285,6 +285,15 @@ fn link_quint(root: &Path, modules: &mut [Module]) {
                 })
                 .collect(),
             checks: checks.get(&spec.path).cloned().unwrap_or_default(),
+            regions: model
+                .regions
+                .iter()
+                .map(|(variable, states, initial)| Region {
+                    variable: variable.clone(),
+                    states: states.clone(),
+                    initial: initial.clone(),
+                })
+                .collect(),
         });
     }
 }

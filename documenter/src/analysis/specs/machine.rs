@@ -1,7 +1,8 @@
 //! A Quint state machine's states and transitions, read from a model that
-//! follows the statechart conventions: its states are a type named
-//! `<Machine>State`, held in one `var` of that type; each action is an event,
-//! guarding on `var == From` (directly or through the module's `val`s) and
+//! follows the statechart conventions: its states are the variants of a sum
+//! type (an enum), held in a `var` of that type, each such `var` a set of
+//! states of its own, run side by side as parallel regions; each action is an
+//! event, guarding on `var == From` (directly or through the module's `val`s) and
 //! setting `var' = To`, or leaving it (`var' = var`, or `keep`), where `To` may
 //! also be an `if` or a definition choosing among states; and a machine owns
 //! the machines it creates, by calling their `create` (see `specs`).
@@ -40,6 +41,9 @@ pub(super) struct Model {
     pub(super) updates: Vec<(String, String, String)>,
     /// The clauses of its `val invariant`, one line each.
     pub(super) invariant: Vec<String>,
+    /// Each set of states, one per enum-typed variable, as statecharts'
+    /// parallel regions: `(variable, states, initial)`.
+    pub(super) regions: Vec<(String, Vec<String>, Option<String>)>,
 }
 
 /// An action, the `(from, to)` states one of its branches takes the machine
@@ -71,8 +75,10 @@ pub(super) fn read(source: &str) -> Model {
         let rest = rest.trim();
         match keyword {
             "type" => {
-                if let Some((name, variants)) = rest.split_once('=') {
-                    types.insert(name.trim().to_owned(), variant_names(variants));
+                if let Some((name, variants)) = rest.split_once('=')
+                    && let Some(variants) = enum_variants(variants)
+                {
+                    types.insert(name.trim().to_owned(), variants);
                 }
             }
             "var" => {
@@ -131,13 +137,14 @@ pub(super) fn read(source: &str) -> Model {
             .map(one_line)
             .collect();
     }
-    let state_var = vars
+    // Its control state: each variable of an enum type, its own set of states.
+    let control = vars
         .iter()
-        .find(|(_, type_name)| type_name.ends_with("State") && types.contains_key(type_name))
-        .map(|(var, _)| var.clone());
+        .filter_map(|(var, type_name)| Some((var.clone(), types.get(type_name)?.clone())))
+        .collect::<Vec<_>>();
     model.data = vars
         .iter()
-        .filter(|(var, _)| Some(var) != state_var.as_ref())
+        .filter(|(var, _)| !control.iter().any(|(state_var, _)| state_var == var))
         .cloned()
         .collect();
     for (name, body) in &actions {
@@ -151,23 +158,38 @@ pub(super) fn read(source: &str) -> Model {
         .into_iter()
         .filter(|(name, _)| model.imports.iter().any(|(alias, _)| alias == name))
         .collect();
-    let Some((var, states)) = vars.iter().find_map(|(var, type_name)| {
-        let states = types
-            .get(type_name)
-            .filter(|_| type_name.ends_with("State"))?;
-        Some((var.clone(), states.clone()))
-    }) else {
-        return model;
-    };
-    let machine = Machine {
-        var,
-        states,
-        vals,
-        params,
-    };
-    for (name, body) in &actions {
+    let several = control.len() > 1;
+    for (var, states) in control {
+        let machine = Machine {
+            var: var.clone(),
+            states,
+            vals: vals.clone(),
+            params: params.clone(),
+        };
+        let initial = read_states(&machine, &actions, several, &mut model);
+        if model.initial.is_none() {
+            model.initial = initial.clone();
+        }
+        model.states.extend(machine.states.iter().cloned());
+        model.regions.push((var, machine.states, initial));
+    }
+    model
+}
+
+/// Reads the states `machine`'s variable takes into `model`: the transitions
+/// and uses of each action, returning its initial state. With `several`
+/// such variables, an action neither checking nor changing this one says
+/// nothing about it, so it is left out.
+fn read_states(
+    machine: &Machine,
+    actions: &[(String, String)],
+    several: bool,
+    model: &mut Model,
+) -> Option<String> {
+    let mut initial = None;
+    for (name, body) in actions {
         if name == "init" {
-            model.initial = machine
+            initial = machine
                 .branches(body)
                 .into_iter()
                 .flat_map(|branch| branch.to.unwrap_or_default())
@@ -180,7 +202,16 @@ pub(super) fn read(source: &str) -> Model {
         if name == "keep" || name == "step" {
             continue;
         }
-        for branch in machine.branches(body) {
+        let branches = machine.branches(body);
+        let silent = branches.iter().all(|branch| {
+            branch.to.as_ref().is_none_or(|targets| {
+                branch.from.is_none() && targets.iter().all(|(target, _)| *target == Target::Same)
+            })
+        });
+        if several && silent {
+            continue;
+        }
+        for branch in branches {
             let Some(targets) = &branch.to else { continue };
             let anywhere =
                 branch.from.is_none() && targets.iter().any(|(target, _)| *target == Target::Same);
@@ -210,8 +241,7 @@ pub(super) fn read(source: &str) -> Model {
             }
         }
     }
-    model.states = machine.states;
-    model
+    initial
 }
 
 struct Machine {
@@ -592,12 +622,21 @@ fn identifier(text: &str) -> &str {
 }
 
 /// `A | B(int) | C` as `[A, B, C]`.
-fn variant_names(variants: &str) -> Vec<String> {
-    variants
+/// The variants of a sum type, Quint's enums (`A | B(int) | C`), by name;
+/// None for any other type.
+fn enum_variants(definition: &str) -> Option<Vec<String>> {
+    definition
         .split('|')
-        .map(|variant| identifier(variant.trim()).to_owned())
-        .filter(|name| !name.is_empty())
-        .collect()
+        .map(str::trim)
+        .filter(|variant| !variant.is_empty())
+        .map(|variant| {
+            let name = identifier(variant);
+            let rest = variant[name.len()..].trim_start();
+            (name.starts_with(char::is_uppercase) && (rest.is_empty() || rest.starts_with('(')))
+                .then(|| name.to_owned())
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|variants| variants.len() > 1)
 }
 
 /// `name as alias from "./path"`, or `name.* from "./path"`, as `(alias, path)`.
@@ -875,6 +914,47 @@ module door {
             [
                 "cameras.size() < 10",
                 "rendererState == Idle or cameras != Set()"
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_each_enum_variable_as_a_set_of_states_of_its_own() {
+        let model = read(
+            "module window {\n  type Size = Normal | Minimised\n  type Focus = Focused | Unfocused\n  \
+             var size: Size\n  var focus: Focus\n  var width: int\n  \
+             action init = all { size' = Normal, focus' = Unfocused, width' = 1 }\n  \
+             action minimise = all { size == Normal, size' = Minimised, focus' = focus, width' = 0 }\n  \
+             action click = all { focus' = Focused, size' = size, width' = width }\n}\n",
+        );
+        assert_eq!(
+            model.regions,
+            [
+                (
+                    "size".to_owned(),
+                    vec!["Normal".to_owned(), "Minimised".to_owned()],
+                    Some("Normal".to_owned())
+                ),
+                (
+                    "focus".to_owned(),
+                    vec!["Focused".to_owned(), "Unfocused".to_owned()],
+                    Some("Unfocused".to_owned())
+                ),
+            ]
+        );
+        assert_eq!(model.data, [("width".to_owned(), "int".to_owned())]);
+        // Each action moves only the variable it checks or changes.
+        let transitions = model
+            .transitions
+            .iter()
+            .map(|(from, to, event, _)| format!("{from} -{event}-> {to}"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            transitions,
+            [
+                "Normal -minimise-> Minimised",
+                "Focused -click-> Focused",
+                "Unfocused -click-> Focused"
             ]
         );
     }

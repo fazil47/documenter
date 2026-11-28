@@ -150,6 +150,18 @@ pub(crate) struct Machine {
     /// The invariants about it, from its own model or a model checking it,
     /// with other models' names written `name.member`.
     pub(super) checks: Vec<String>,
+    /// Its sets of states, one per variable of an enum type, running side by
+    /// side as statecharts' parallel regions; `states` holds them all.
+    pub(super) regions: Vec<Region>,
+}
+
+/// One set of a machine's states: the variable holding them, the states, and
+/// the one it starts in.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Region {
+    pub(super) variable: String,
+    pub(super) states: Vec<String>,
+    pub(super) initial: Option<String>,
 }
 
 /// A variable of a machine's extended state, and its Quint type.

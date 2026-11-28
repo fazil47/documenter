@@ -423,6 +423,28 @@ describe("state machines", () => {
     expect(closed.some((element) => element.data.id === "region:app/quint/binding.qnt")).toBe(false);
   });
 
+  it("draws each set of a machine's states in a region of its own, all started together", () => {
+    const window = {
+      ...machine(["Normal", "Minimised", "Focused", "Unfocused"], "Normal", [
+        { from: "Normal", to: "Minimised", event: "minimise" },
+        { from: "Unfocused", to: "Focused", event: "click" },
+      ]),
+      regions: [
+        { variable: "size", states: ["Normal", "Minimised"], initial: "Normal" },
+        { variable: "focus", states: ["Focused", "Unfocused"], initial: "Unfocused" },
+      ],
+    };
+    const living = { ...workspace, modules: [{ ...workspace.modules[0], state_models: [spec("app/quint/window.qnt", window)] }] };
+    const elements = machineElements(living, "app/quint/window.qnt");
+    const data = (elementId) => elements.find((element) => element.data.id === elementId)?.data;
+    expect(data("sets:app/quint/window.qnt:size")).toMatchObject({ kind: "region", label: "size" });
+    expect(data("state:Minimised").parent).toBe("sets:app/quint/window.qnt:size");
+    expect(data("state:Focused").parent).toBe("sets:app/quint/window.qnt:focus");
+    expect(data("state:Unfocused").initial).toBe(true);
+    const starts = elements.filter((element) => element.data.source === "fork:start").map((element) => element.data.target);
+    expect(starts).toEqual(["state:Normal", "state:Unfocused"]);
+  });
+
   it("draws a machine's states, its initial state, and one arrow per pair of states", () => {
     const elements = machineElements(workspace, "app/quint/event_loop.qnt");
     expect(elements.filter((element) => element.data.kind === "state").map((element) => [element.data.label, Boolean(element.data.initial)]))

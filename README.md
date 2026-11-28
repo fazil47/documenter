@@ -293,12 +293,16 @@ Each participant names modules (warned about if they do not exist) or, marked
 protocol to every module that takes part in it.
 
 A Quint state machine that follows the statechart conventions also gets a state
-diagram. Its states are a type named `<Machine>State`, held in one variable of
-that type (named `<machine>State`, since Quint shares variable names across
-imports); each action is an event that guards on `<machine>State == From`,
-directly or through the module's `val`s, and sets `<machine>State' = To`,
-leaves it unchanged (`<machine>State' = <machine>State`, or `keep`), or picks
-a state with an `if` or a definition.
+diagram. Its states are the variants of a sum type (an enum, whose variants may
+carry data, as in `Locked(int)`), held in a variable of that type, best named
+for its machine (`<machine>State`), since Quint shares variable names across
+imports; each action is an event that guards on `state == From`, directly or
+through the module's `val`s, and sets `state' = To`, leaves it unchanged
+(`state' = state`, or `keep`), or picks a state with an `if` or a definition.
+A machine can have several such variables, each a set of states of its own,
+drawn as parallel regions inside the machine, each named after its variable;
+an action neither checking nor changing one of them is left out of its region.
+Its other variables are its extended state.
 
 Machines nest by ownership, as the code creates things. Each machine has a
 `create` action, its constructor, and the machine whose action calls
