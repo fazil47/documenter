@@ -382,8 +382,9 @@ function diagram(specs, path, machine, opened, deepest) {
     if (child.created_by.length === 0) starting.push(shown(child));
     for (const { from, to, event } of child.created_by) {
       const key = `${from} -> ${to} / ${event}`;
-      if (!forks.has(key)) forks.set(key, { from, to, event, children: [] });
+      if (!forks.has(key)) forks.set(key, { from, to, event, children: [], inside: true });
       forks.get(key).children.push(shown(child));
+      forks.get(key).inside &&= child.state === to;
     }
   }
   const edges = new Map();
@@ -401,8 +402,12 @@ function diagram(specs, path, machine, opened, deepest) {
     { data: { id: `${source} -> ${forkId}`, source, target: forkId, transition: true, label } },
     ...targets.map((target) => ({ data: { id: `${forkId} -> ${target}`, source: forkId, target, transition: true, label: "" } })),
   ];
-  for (const [key, { from, to, event, children }] of forks) {
-    arrows.push(...fork(`fork:${key}`, id(from), event, [id(to), ...children]));
+  // Entering a machine inside a state enters the state too, as in UML, so
+  // the state needs no arrow of its own then.
+  for (const [key, { from, to, event, children, inside }] of forks) {
+    const targets = inside ? children : [id(to), ...children];
+    if (targets.length === 1) arrows.push({ data: { id: `${id(from)} -> ${targets[0]} / ${event}`, source: id(from), target: targets[0], transition: true, events: [event], label: event } });
+    else arrows.push(...fork(`fork:${key}`, id(from), event, targets));
   }
   const firsts = [...(machine.initial ? [id(machine.initial)] : []), ...starting];
   const start = firsts.length === 0 ? [] : [{ data: { id: "__start__", kind: "start", parent: ownParent } }];

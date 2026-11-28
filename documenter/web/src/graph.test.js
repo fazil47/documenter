@@ -356,14 +356,12 @@ describe("state machines", () => {
     const arrows = machineElements(living, "app/quint/event_loop.qnt")
       .filter((element) => element.data.source)
       .map((element) => [element.data.source, element.data.target, element.data.label ?? ""]);
-    const fork = "fork:Suspended -> Running / resumed";
+    // The window lives in Running, so entering it enters Running: one arrow.
     expect(arrows).toEqual([
       ["__start__", "fork:start", ""],
       ["fork:start", "state:Suspended", ""],
       ["fork:start", "machine:app/quint/clock.qnt", ""],
-      ["state:Suspended", fork, "resumed"],
-      [fork, "state:Running", ""],
-      [fork, "machine:app/quint/window.qnt", ""],
+      ["state:Suspended", "machine:app/quint/window.qnt", "resumed"],
     ]);
   });
 

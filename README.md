@@ -327,7 +327,8 @@ double-bordered box there, with how many states it has, opening its own
 diagram on a double-click. Each such machine has an arrow into it from where
 it starts: the transition creating it, or the start dot when the owner's own
 `create` does, through a fork bar, as in UML, when it starts together with a
-state or other machines. A machine that starts with its owner and lives
+state or other machines; an arrow into a machine inside a state enters the
+state too, so the state gets no arrow of its own then. A machine that starts with its owner and lives
 through all the owner's states runs beside it, so it is drawn open, as a
 statechart's parallel region: the owner's states in one dashed region and
 each such machine's in another, side by side. A machine with no states only
