@@ -5,7 +5,7 @@ import elk from "cytoscape-elk";
 import { routes, WORKSPACE } from "./api.js";
 import LanguageIcon from "./LanguageIcon.jsx";
 import Properties from "./Properties.jsx";
-import { behaviourElements, boxId, boxName, graphElements, machineChain, machineElements, machineName, rootElements, rootMachine, shownModule } from "./graph.js";
+import { behaviourElements, boxId, boxName, graphElements, machineChain, machineElements, machineName, rootMachine, shownModule } from "./graph.js";
 
 cytoscape.use(elk);
 
@@ -65,6 +65,17 @@ const machineLayout = {
     ? { "elk.padding": "[top=60,left=40,bottom=40,right=40]", "elk.spacing.nodeNode": "64", "elk.layered.spacing.nodeNodeBetweenLayers": "140", "elk.layered.cycleBreaking.strategy": "DEPTH_FIRST" }
     : layoutOptions.nodeLayoutOptions(node)),
 };
+
+// Where the machines shown open or as boxes against a diagram's choice are kept.
+const OPENED_KEY = "documenter.opened";
+
+function storedOpened() {
+  try {
+    return JSON.parse(window.localStorage.getItem(OPENED_KEY) ?? "{}");
+  } catch {
+    return {};
+  }
+}
 
 // The machine a view shows its state diagram of (`machine:<path>`), or null.
 const viewedMachine = (view) => (view.startsWith("machine:") ? view.slice("machine:".length) : null);
@@ -260,6 +271,18 @@ function graphStyle() {
       style: { "border-width": 3 },
     },
     {
+      // The frame of a state diagram, standing for its machine, as UML's
+      // “stm <name>”: its name on a tab above it.
+      selector: "node[kind = 'frame']",
+      style: {
+        shape: "rectangle", "border-width": 1.5, "border-color": color("--text-faint"), "background-opacity": 0,
+        "text-valign": "top", "text-halign": "center", "text-margin-y": -4,
+        "text-background-color": color("--surface"), "text-background-opacity": 1, "text-background-padding": "4px",
+        "text-border-width": 1, "text-border-color": color("--text-faint"), "text-border-opacity": 1,
+        padding: "40px", "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-weight": 700,
+      },
+    },
+    {
       // A parallel region of a state diagram: a machine running beside the others.
       selector: "node[kind = 'region']",
       style: { shape: "round-rectangle", "border-width": 1.5, "border-style": "dashed", "border-color": color("--text-faint"), "background-opacity": 0, "text-valign": "top", "text-halign": "center", "text-margin-y": -6, padding: "28px", "font-family": "IBM Plex Mono, ui-monospace, monospace" },
@@ -386,14 +409,27 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
   // The machine whose state diagram the view shows, if any. With one outermost
   // machine, the Behaviour view is just that machine, to open.
   const root = useMemo(() => rootMachine(workspace), [workspace]);
-  const machine = viewedMachine(view);
+  const machine = viewedMachine(view) ?? (view === "behaviour" ? root : null);
+  // The view showing a machine's diagram: the Behaviour view for the outermost.
+  const viewOf = useCallback((path) => (path === root ? "behaviour" : `machine:${path}`), [root]);
+  // Machines shown open or as boxes against the diagram's own choice, by path.
+  const [opened, setOpened] = useState(storedOpened);
+  const showMachine = useCallback((path, how) => setOpened((current) => {
+    const next = { ...current, [path]: how };
+    try {
+      window.localStorage.setItem(OPENED_KEY, JSON.stringify(next));
+    } catch {
+      // Without storage, the choice lasts until the page reloads.
+    }
+    return next;
+  }), []);
   const elementsJson = useMemo(
     () => JSON.stringify(
-      machine ? machineElements(workspace, machine)
-        : view === "behaviour" ? (root ? rootElements(workspace, root, changes) : behaviourElements(workspace, changes))
+      machine ? machineElements(workspace, machine, opened)
+        : view === "behaviour" ? behaviourElements(workspace, changes)
           : graphElements(workspace, changes),
     ),
-    [workspace, changes, view, machine, root],
+    [workspace, changes, view, machine, opened],
   );
   const elements = useMemo(() => JSON.parse(elementsJson), [elementsJson]);
   const boxes = useMemo(() => elements.filter((element) => element.data.box).map((element) => element.data), [elements]);
@@ -466,7 +502,7 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
     });
     graph.on("tap", "node[item]", (event) => focusOn(event.target.data("item")));
     // Double-clicking a machine drills into its state diagram.
-    graph.on("dbltap", "node[kind = 'machine'], node[kind = 'region'][path]", (event) => showView(`machine:${event.target.data("path")}`));
+    graph.on("dbltap", "node[kind = 'machine'], node[kind = 'region'][path]", (event) => showView(viewOf(event.target.data("path"))));
     // An event moves every region it appears in, in the same step.
     graph.on("mouseover", "edge[events]", (event) => {
       const events = event.target.data("events");
@@ -566,7 +602,7 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
       graphRef.current = null;
       graph.destroy();
     };
-  }, [elements, view, machine, focusOn, showView]);
+  }, [elements, view, machine, focusOn, showView, viewOf]);
 
   // Before paint, so a page opened already focused never shows the full graph.
   useLayoutEffect(() => {
@@ -635,8 +671,8 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
               <span key={path}>
                 {" › "}
                 {index === chain.length - 1
-                  ? machineName(path)
-                  : <button type="button" className="crumb-link" onClick={() => showView(`machine:${path}`)}>{machineName(path)}</button>}
+                  ? <button type="button" className="crumb-current" onClick={() => focusOn(`frame:${path}`)}>{machineName(path)}</button>
+                  : <button type="button" className="crumb-link" onClick={() => showView(viewOf(path))}>{machineName(path)}</button>}
               </span>
             ))}
           </nav>
@@ -685,7 +721,8 @@ export default function GraphPage({ workspace, changes, notes, folder }) {
         {focus && (
           <Properties
             machine={machine}
-            onOpenMachine={(path) => showView(`machine:${path}`)}
+            onOpenMachine={(path) => showView(viewOf(path))}
+            onShow={showMachine}
             whole={focus === WORKSPACE}
             folder={folder}
             moduleId={view === "modules" && !group ? focus : null}

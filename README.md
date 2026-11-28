@@ -313,27 +313,37 @@ invariants across machines go in a checks module that composes them for
 machine may have no states of its own: a container of what it owns. Each
 model's leading comment says what it is, its states (or what it owns), what it
 takes and from whom, what it gives, and what it checks, so the tree reads top
-down. When one machine owns all the others, the Behaviour view shows just that
-machine; double-clicking it opens its state diagram: its states and
-transitions, each arrow labelled with the events that take it, and the machines
-it owns as double-bordered boxes inside the state they live in, or beside the
-states. Each owned machine has an arrow into it from where it starts: the
-transition creating it, or the start dot when the owner's own `create` does,
-through a fork bar, as in UML, when it starts together with a state or other
-machines. A machine that starts with its owner and lives through all the
-owner's states runs beside it, so it is drawn open, as a statechart's
-parallel region: the owner's states in one dashed region and each such
-machine's in another, side by side. Quint has no events, only actions, and an
-action calling a machine's action in its `all { … }` moves both in one step,
-the way statecharts broadcast an event; so a region's transitions are
-labelled with the owner's actions that cause them, then, after a `/`, the
-machine's own action where its name differs (`acquireSuccess / createBindGroup`).
-Hovering a transition lights every transition its events take, in every
-region. Double-clicking a region opens that machine's own diagram. Double-clicking one opens its own
-diagram the same way, and the breadcrumb leads back up. With several outermost
-machines, the view maps them as boxes, each machine inside the one containing
-it, with no uses lines between machines nested together; double-clicking one,
-or **Open state diagram** in its sidebar, opens its diagram. A machine's
+down. When one machine owns all the others, the Behaviour view is that
+machine's state diagram; with several outermost machines, it maps them as
+boxes, each machine inside the one containing it, and double-clicking one, or
+**Open state diagram** in its sidebar, opens its diagram.
+
+A state diagram is drawn in a frame standing for its machine, tabbed
+`stm <name>` as in UML; clicking the frame, or the last crumb of the
+breadcrumb, shows the machine's sidebar. Inside are its states and
+transitions, each arrow labelled with the events that take it. A machine it
+owns that lives in one of its states is a detail of that state: a
+double-bordered box there, with how many states it has, opening its own
+diagram on a double-click. Each such machine has an arrow into it from where
+it starts: the transition creating it, or the start dot when the owner's own
+`create` does, through a fork bar, as in UML, when it starts together with a
+state or other machines. A machine that starts with its owner and lives
+through all the owner's states runs beside it, so it is drawn open, as a
+statechart's parallel region: the owner's states in one dashed region and
+each such machine's in another, side by side. A machine with no states only
+groups machines running side by side, so what it holds is drawn open the same
+way, and its own diagram is just those regions. Quint has no events, only
+actions, and an action calling a machine's action in its `all { … }` moves
+both in one step, the way statecharts broadcast an event; so a region's
+transitions are labelled with the diagram's own events that cause them,
+followed through every level between, then, after a `/`, the machine's own
+action where its name differs (`renderAcquired / createBindGroup`). Hovering
+a transition lights every transition its events take, in every region.
+Regions open at most two machines with states deep, and the deepest close
+back into boxes while the diagram would show more than twelve states; a
+box's sidebar can **Show open here**, and a region's **Show as a box**,
+remembered per machine in the browser. Double-clicking a region or box opens
+that machine's own diagram, and the breadcrumb leads back up. A machine's
 sidebar links the machine it is inside and the machines it owns. Clicking a state lists the events that keep
 the machine in it, those it leaves on and where they lead, and those that bring
 it there. Each comes with its guard, the model's own condition for that

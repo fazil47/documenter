@@ -326,8 +326,14 @@ describe("state machines", () => {
     };
     const elements = machineElements(living, "app/quint/event_loop.qnt");
     const box = (path) => elements.find((element) => element.data.id === `machine:${path}`)?.data;
-    expect(box("app/quint/window.qnt")).toMatchObject({ kind: "machine", label: "window", parent: "state:Running", module: "app" });
-    expect(box("app/quint/clock.qnt").parent).toBeUndefined();
+    expect(box("app/quint/window.qnt")).toMatchObject({ kind: "machine", label: "window\n1 state", parent: "state:Running", module: "app" });
+    expect(box("app/quint/clock.qnt").parent).toBe("frame:app/quint/event_loop.qnt");
+    // Asked to, a machine living in a state is shown open there instead.
+    const window = living.modules[0].state_models[0].machine.children[0];
+    window.triggers = {};
+    const opened = machineElements(living, "app/quint/event_loop.qnt", { "app/quint/window.qnt": "open" });
+    expect(opened.find((element) => element.data.id === "region:app/quint/window.qnt")?.data.parent).toBe("state:Running");
+    expect(opened.some((element) => element.data.id === "machine:app/quint/window.qnt")).toBe(false);
   });
 
   it("starts each machine from the transition creating it, through a fork bar", () => {
@@ -385,6 +391,32 @@ describe("state machines", () => {
       ["app/quint/binding.qnt#Unbound", "app/quint/binding.qnt#Bound", "acquire\n/ bind", ["acquire"]],
       ["app/quint/binding.qnt#Bound", "app/quint/binding.qnt#Unbound", "create", ["create"]],
     ]);
+  });
+
+  it("frames a diagram as its machine, and opens what a machine with no states holds", () => {
+    const binding = { path: "app/quint/binding.qnt", state: null, created_by: [], triggers: { bind: ["acquire"] } };
+    const models = [
+      spec("app/quint/engine.qnt", machine([], null, [], [{ path: "app/quint/renderer.qnt", state: null, created_by: [], triggers: { acquire: ["renderAcquired"] } }])),
+      spec("app/quint/renderer.qnt", machine([], null, [], [{ path: "app/quint/graph.qnt", state: null, created_by: [], triggers: { acquire: ["acquire"] } }])),
+      spec("app/quint/graph.qnt", machine(["Idle", "Acquired"], "Idle", [{ from: "Idle", to: "Acquired", event: "acquire" }], [binding])),
+      spec("app/quint/binding.qnt", machine(["Unbound", "Bound"], "Unbound", [{ from: "Unbound", to: "Bound", event: "bind" }])),
+    ];
+    const living = { ...workspace, modules: [{ ...workspace.modules[0], state_models: models }] };
+    const elements = machineElements(living, "app/quint/engine.qnt");
+    const data = (elementId) => elements.find((element) => element.data.id === elementId)?.data;
+    expect(data("frame:app/quint/engine.qnt")).toMatchObject({ kind: "frame", label: "stm engine" });
+    // The container with no states is opened, and so is everything down to the binding.
+    expect(data("region:app/quint/renderer.qnt").parent).toBe("frame:app/quint/engine.qnt");
+    expect(data("region:app/quint/graph.qnt").parent).toBe("region:app/quint/renderer.qnt");
+    expect(data("region:app/quint/binding.qnt").parent).toBe("region:app/quint/graph.qnt");
+    // Arrows are labelled with the engine's own events, through every level.
+    const label = (source) => elements.find((element) => element.data.source === source && element.data.transition)?.data.label;
+    expect(label("app/quint/graph.qnt#Idle")).toBe("renderAcquired\n/ acquire");
+    expect(label("app/quint/binding.qnt#Unbound")).toBe("renderAcquired\n/ bind");
+    // Shown as a box when asked, with how many states it has.
+    const closed = machineElements(living, "app/quint/engine.qnt", { "app/quint/graph.qnt": "closed" });
+    expect(closed.find((element) => element.data.id === "machine:app/quint/graph.qnt").data.label).toBe("graph\n2 states");
+    expect(closed.some((element) => element.data.id === "region:app/quint/binding.qnt")).toBe(false);
   });
 
   it("draws a machine's states, its initial state, and one arrow per pair of states", () => {

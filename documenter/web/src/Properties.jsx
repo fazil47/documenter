@@ -332,7 +332,7 @@ function MachineStructure({ path, workspace, onOpenMachine }) {
 }
 
 // A machine's state diagram is open: what it is, and how it fits with the others.
-function MachineProperties({ path, workspace, onSelect, onOpenMachine }) {
+function MachineProperties({ path, workspace, onSelect, onOpenMachine, onShow }) {
   const { spec, module } = machineSpecs(workspace).get(path) ?? {};
   if (!spec) return null;
   return (
@@ -341,6 +341,7 @@ function MachineProperties({ path, workspace, onSelect, onOpenMachine }) {
         <div className="eyebrow">State machine</div>
         <h2>{machineName(path)}</h2>
       </header>
+      {onShow && <button type="button" onClick={() => onShow(path, "closed")}>Show as a box</button>}
       {spec.summary && <Section title="Summary"><p>{spec.summary}</p></Section>}
       <MachineStructure path={path} workspace={workspace} onOpenMachine={onOpenMachine} />
       <Section title="Beside">
@@ -395,7 +396,7 @@ function StateProperties({ path, state, workspace, onSelectElement }) {
 
 // A machine, protocol or computation of the behaviour map, with its spec and the
 // module it is beside; or something outside the workspace, with the protocols it is in.
-function BehaviourProperties({ element, workspace, elements, onSelect, onSelectElement, onOpenMachine }) {
+function BehaviourProperties({ element, workspace, elements, onSelect, onSelectElement, onOpenMachine, onShow }) {
   if (element.kind === "boundary") {
     const protocols = elements.filter((other) => other.data.target === element.id).map((other) => other.data.source);
     return (
@@ -432,7 +433,10 @@ function BehaviourProperties({ element, workspace, elements, onSelect, onSelectE
       </Section>
       {element.kind === "machine" && spec?.machine && (
         <>
-          <button className="primary" type="button" onClick={() => onOpenMachine(element.path)}>Open state diagram</button>
+          <div className="button-row">
+            <button className="primary" type="button" onClick={() => onOpenMachine(element.path)}>Open state diagram</button>
+            {onShow && <button type="button" onClick={() => onShow(element.path, "open")}>Show open here</button>}
+          </div>
           <MachineStructure path={element.path} workspace={workspace} onOpenMachine={onOpenMachine} />
         </>
       )}
@@ -450,7 +454,7 @@ function BehaviourProperties({ element, workspace, elements, onSelect, onSelectE
 // (`group`, by name), or an element of the behaviour map (`element`).
 // `onSelect(id)` shows a module, `onSelectElement(id)` an element of the
 // behaviour map.
-export default function Properties({ machine, onOpenMachine, whole, folder, moduleId, group, element, workspace, notes, elements, onSelect, onSelectElement, onClose }) {
+export default function Properties({ machine, onOpenMachine, onShow, whole, folder, moduleId, group, element, workspace, notes, elements, onSelect, onSelectElement, onClose }) {
   // A participant of the behaviour map is a module, shown as one.
   const id = element ? (element.kind === "participant" ? element.id : null) : moduleId;
   const module = workspace.modules.find((candidate) => candidate.id === id);
@@ -462,10 +466,10 @@ export default function Properties({ machine, onOpenMachine, whole, folder, modu
       <button className="properties-close" type="button" aria-label="Close" onClick={onClose}>×</button>
       {diagram && element?.kind === "state"
         ? <StateProperties path={machine} state={element.label} workspace={workspace} onSelectElement={onSelectElement} />
-        : diagram && element?.kind === "region"
-        ? <MachineProperties key={element.path ?? machine} path={element.path ?? machine} workspace={workspace} onSelect={onSelect} onOpenMachine={onOpenMachine} />
+        : diagram && element?.kind === "region" && element.path
+        ? <MachineProperties key={element.path} path={element.path} workspace={workspace} onSelect={onSelect} onOpenMachine={onOpenMachine} onShow={onShow} />
         : diagram && element?.kind === "machine"
-        ? <BehaviourProperties element={element} workspace={workspace} elements={elements} onSelect={onSelect} onSelectElement={onSelectElement} onOpenMachine={onOpenMachine} />
+        ? <BehaviourProperties element={element} workspace={workspace} elements={elements} onSelect={onSelect} onSelectElement={onSelectElement} onOpenMachine={onOpenMachine} onShow={onShow} />
         : diagram
         ? <MachineProperties path={machine} workspace={workspace} onSelect={onSelect} onOpenMachine={onOpenMachine} />
         : whole
