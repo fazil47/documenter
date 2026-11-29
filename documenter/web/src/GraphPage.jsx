@@ -306,6 +306,8 @@ function graphStyle() {
       selector: "edge[?transition]",
       style: {
         label: "data(label)",
+        // A click on the label selects the arrow too.
+        "text-events": "yes",
         "text-wrap": "wrap",
         "font-family": "IBM Plex Mono, ui-monospace, monospace",
         "font-size": 10,
@@ -363,7 +365,7 @@ function graphStyle() {
     {
       selector: "edge[?flow]",
       style: {
-        label: "data(label)", "text-wrap": "wrap", "line-style": "dashed", "line-dash-pattern": [6, 4],
+        label: "data(label)", "text-events": "yes", "text-wrap": "wrap", "line-style": "dashed", "line-dash-pattern": [6, 4],
         "line-color": "#3b82f6", "target-arrow-color": "#3b82f6", "target-arrow-shape": "triangle", color: "#3b82f6",
         "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": 10, "curve-style": "bezier",
         "text-background-color": color("--bg"), "text-background-opacity": 0.85, "text-background-padding": "2px",
