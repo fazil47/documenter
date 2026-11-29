@@ -315,8 +315,10 @@ are followed through the actions passing them, by their parameters, to the
 variable storing them (`window::nextWindowId`, passed to `engine::create` and
 on to `renderer::create`, stored as `surfaceWindow`): a dashed arrow joins
 what shows the two machines, labelled with the value and the variable, drawn
-over the layout without moving it; a machine's sidebar lists what it takes
-and what it gives.
+over the layout without moving it, and clicking it lists each value it
+carries; a machine's sidebar lists what it takes and what it gives. An
+arrow's label shows at most two lines and how many more there are, its
+sidebar listing them all.
 
 Machines nest by ownership, as the code creates things. Each machine has a
 `create` action, its constructor, and the machine whose action calls

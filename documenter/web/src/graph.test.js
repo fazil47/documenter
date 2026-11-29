@@ -462,6 +462,14 @@ describe("state machines", () => {
     expect(flow).toMatchObject({ source: "machine:app/quint/window.qnt", target: "region:app/quint/renderer.qnt", label: "windowId → surfaceWindow" });
   });
 
+  it("labels an arrow with its first two events and how many more there are", () => {
+    const busy = machine(["On"], "On", ["a", "b", "c", "d"].map((event) => ({ from: "On", to: "On", event })));
+    const living = { ...workspace, modules: [{ ...workspace.modules[0], state_models: [spec("app/quint/busy.qnt", busy)] }] };
+    const loop = machineElements(living, "app/quint/busy.qnt").find((element) => element.data.id === "On -> On").data;
+    expect(loop.label).toBe("a\nb\n+2 more");
+    expect(loop.events).toEqual(["a", "b", "c", "d"]);
+  });
+
   it("draws a machine's states, its initial state, and one arrow per pair of states", () => {
     const elements = machineElements(workspace, "app/quint/event_loop.qnt");
     expect(elements.filter((element) => element.data.kind === "state").map((element) => [element.data.label, Boolean(element.data.initial)]))

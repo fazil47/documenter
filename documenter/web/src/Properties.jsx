@@ -495,6 +495,29 @@ function Chains({ event, chains, onSelectElement }) {
   ));
 }
 
+// A dashed arrow of data flowing between machines: each value, where it comes
+// from and the variable storing it.
+function FlowProperties({ element, elements }) {
+  const label = (nodeId) => elements.find((other) => other.data.id === nodeId)?.data.label?.split("\n")[0] ?? nodeId;
+  return (
+    <>
+      <header className="properties-heading">
+        <div className="eyebrow">Data flow</div>
+        <h2>{label(element.source)} → {label(element.target)}</h2>
+      </header>
+      <Section title="Values">
+        <ul className="plain-list transition-list">
+          {element.values.map((value) => (
+            <li key={`${value.from} ${value.member} ${value.to} ${value.variable}`}>
+              <code>{machineName(value.from)}.{value.member}</code> → <code>{machineName(value.to)}.{value.variable}</code>
+            </li>
+          ))}
+        </ul>
+      </Section>
+    </>
+  );
+}
+
 // An arrow of a state diagram taken by several events: each, with how it
 // reaches the arrow's machine, to select.
 function TransitionProperties({ element, elements, onSelectElement }) {
@@ -689,7 +712,9 @@ export default function Properties({ machine, action, onOpenMachine, onShow, who
   return (
     <aside className="properties" aria-label="Properties">
       <button className="properties-close" type="button" aria-label="Close" onClick={onClose}>×</button>
-      {diagram && action
+      {diagram && element?.flow
+        ? <FlowProperties element={element} elements={elements} />
+        : diagram && action
         ? <ActionProperties key={action} name={action} machine={machine} elements={elements} workspace={workspace} onSelectElement={onSelectElement} />
         : diagram && element?.transition
         ? <TransitionProperties element={element} elements={elements} onSelectElement={onSelectElement} />

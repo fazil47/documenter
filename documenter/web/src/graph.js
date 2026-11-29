@@ -362,12 +362,16 @@ function flowArrows(elements, specs, containers) {
       // A value within what one box shows flows inside it, out of sight.
       if (!source || !target || source === target || source.startsWith("frame:") || target.startsWith("frame:")) continue;
       const key = `flow:${source} -> ${target}`;
-      if (!arrows.has(key)) arrows.set(key, { data: { id: key, source, target, flow: true, lines: [] } });
+      if (!arrows.has(key)) arrows.set(key, { data: { id: key, item: key, source, target, flow: true, lines: [], values: [] } });
+      const { data } = arrows.get(key);
       const line = `${input.member} → ${input.variable}`;
-      if (!arrows.get(key).data.lines.includes(line)) arrows.get(key).data.lines.push(line);
+      if (!data.lines.includes(line)) {
+        data.lines.push(line);
+        data.values.push({ from: input.from, member: input.member, to: path, variable: input.variable });
+      }
     }
   }
-  return [...arrows.values()].map(({ data: { lines, ...data } }) => ({ data: { ...data, label: lines.join("\n") } }));
+  return [...arrows.values()].map(({ data }) => ({ data: { ...data, label: shortLabel(data.lines) } }));
 }
 
 // Where a machine's states go: with several sets of them, one per enum
@@ -385,6 +389,9 @@ function stateSets(machine, prefix, parent) {
     initials,
   };
 }
+
+// An arrow's label: its first two lines, and how many more its sidebar lists.
+const shortLabel = (lines) => (lines.length > 2 ? [...lines.slice(0, 2), `+${lines.length - 2} more`] : lines).join("\n");
 
 // Whether a machine holds only data: no states, and no machines.
 const dataOnly = (machine) => Boolean(machine) && machine.states.length === 0 && machine.children.length === 0;
@@ -458,7 +465,7 @@ function diagram(specs, path, machine, opened, deepest) {
     if (!events.includes(event)) events.push(event);
     if (!steps.includes(event)) steps.push(event);
   }
-  const arrows = [...edges.values()].map(({ data }) => ({ data: { ...data, label: data.events.join("\n") } }));
+  const arrows = [...edges.values()].map(({ data }) => ({ data: { ...data, label: shortLabel(data.events) } }));
   const fork = (forkId, source, label, targets) => [
     { data: { id: forkId, kind: "fork", parent: ownParent } },
     { data: { id: `${source} -> ${forkId}`, ...(label && { item: `${source} -> ${forkId}`, events: [label], steps: [label], machine: path }), source, target: forkId, transition: true, label } },
@@ -574,7 +581,7 @@ function region(specs, child, parent, causes, order, opened, depth, deepest) {
   }
   elements.push(...[...edges.values()].map(({ data }) => {
     data.events.sort((a, b) => order.indexOf(a) - order.indexOf(b));
-    return { data: { ...data, label: data.events.join("\n") } };
+    return { data: { ...data, label: shortLabel(data.events) } };
   }));
   for (const inner of machine.children) {
     if (!specs.get(inner.path)?.spec.machine) continue;
